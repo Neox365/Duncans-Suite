@@ -40,7 +40,7 @@ using std::min;
 #include "Screenshot.h"
 
 #ifndef APP_VERSION
-#define APP_VERSION L"0.13.0"   // normalerweise aus CMake
+#define APP_VERSION L"0.14.0"   // normalerweise aus CMake
 #endif
 
 #ifdef _MSC_VER
@@ -66,7 +66,7 @@ const int kClipHotkeyId = 11;                       // Strg+Alt+F7              
 const UINT_PTR kTimerSpin = 2, kTimerAuto = 3, kTimerList = 4, kTimerLive = 5, kTimerAudio = 6, kTimerCross = 7, kTimerClip = 8, kTimerOverlay = 9;
 
 enum HitId { H_NONE = -1, H_HERO = 1000, H_MODAL_OK = 2000, H_MODAL_CANCEL = 2001, H_ROW_BASE = 3000, H_GROUP = 5000 };
-enum RowType { R_MOUSE, R_INST_SCAN, R_INST, R_CLIP_AUDIO, R_OV_ON, R_OV_CORNER, R_OV_STATS, R_CLIP_ON, R_CLIP_LEN, R_CLIP_FOLDER, R_HEAD, R_APP_CLOSE, R_APP_GAME, R_AUTO, R_DUCK, R_MUTE, R_CROSS_ON, R_CROSS_STYLE, R_CROSS_COLOR, R_CROSS_SIZE, R_PROF_NEW, R_PROF, R_GROUP, R_HINT };
+enum RowType { R_MOUSE, R_INST_SCAN, R_INST, R_CLIP_AUDIO, R_CLIP_QUAL, R_OV_ON, R_OV_CORNER, R_OV_STATS, R_CLIP_ON, R_CLIP_LEN, R_CLIP_FOLDER, R_HEAD, R_APP_CLOSE, R_APP_GAME, R_AUTO, R_DUCK, R_MUTE, R_CROSS_ON, R_CROSS_STYLE, R_CROSS_COLOR, R_CROSS_SIZE, R_PROF_NEW, R_PROF, R_GROUP, R_HINT };
 
 struct Row {
     RowType type = R_HINT;
@@ -251,7 +251,7 @@ void BuildRows(HDC dc) {
     { Row r; r.type = R_GROUP; r.idx = 3; r.text = L"Video-Clips (optional)"; add(r, S(46)); }
     if (!g.clipCollapsed) {
         Row r; r.type = R_CLIP_ON; add(r, S(16) + S(24) + WrappedHeight(dc, g.fSmall, kClipDesc, textW) + S(14));
-        for (RowType t : { R_CLIP_LEN, R_CLIP_AUDIO, R_CLIP_FOLDER }) { Row c; c.type = t; add(c, S(52)); }
+        for (RowType t : { R_CLIP_LEN, R_CLIP_QUAL, R_CLIP_AUDIO, R_CLIP_FOLDER }) { Row c; c.type = t; add(c, S(52)); }
     }
 
     { Row r; r.type = R_GROUP; r.idx = 2; r.text = L"Profile (optional)"; add(r, S(46)); }
@@ -573,6 +573,7 @@ void ClipTick() {
         cliprec::Options o;
         o.seconds = g.cfg.clipSeconds;
         o.audio = g.cfg.clipAudio;
+        boostmode::ClipQualityParams(g.cfg.clipQuality, o.fps, o.bitratePercent);
         std::wstring err;
         if (!g.rec.Start(o, err)) {
             g.clipRetryAt = GetTickCount() + 20000;                     // nicht dauernd neu versuchen
@@ -676,6 +677,7 @@ void ActivateRow(const Row& r) {
     else if (r.type == R_OV_STATS) { g.cfg.overlayStats = !g.cfg.overlayStats; SaveCfg(); OverlayTick(); }
     else if (r.type == R_CLIP_ON) { g.cfg.optClip = !g.cfg.optClip; SaveCfg(); ClipTick(); }
     else if (r.type == R_CLIP_LEN) { g.cfg.clipSeconds = boostmode::NextClipSeconds(g.cfg.clipSeconds); SaveCfg(); if (g.rec.Running()) g.rec.Stop(); ClipTick(); }
+    else if (r.type == R_CLIP_QUAL) { g.cfg.clipQuality = (boostmode::ClampClipQuality(g.cfg.clipQuality) + 1) % 3; SaveCfg(); if (g.rec.Running()) g.rec.Stop(); ClipTick(); }
     else if (r.type == R_CLIP_AUDIO) { g.cfg.clipAudio = (boostmode::ClampClipAudio(g.cfg.clipAudio) + 1) % 3; SaveCfg(); if (g.rec.Running()) g.rec.Stop(); ClipTick(); }
     else if (r.type == R_CLIP_FOLDER) OpenClipFolder();
     else if (r.type == R_APP_CLOSE) { Toggle(g.cfg.closeApps, g.apps[r.idx].exe); SaveCfg(); }
@@ -886,11 +888,11 @@ void Paint(HDC dc, const RECT& cr) {
                       r.type == R_OV_CORNER ? std::wstring(boostmode::OverlayCornerName(g.cfg.overlayCorner)) : std::wstring(g.cfg.overlayStats ? L"an" : L"aus"), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             continue;
         }
-        if (r.type == R_CLIP_LEN || r.type == R_CLIP_FOLDER || r.type == R_CLIP_AUDIO) {
+        if (r.type == R_CLIP_LEN || r.type == R_CLIP_FOLDER || r.type == R_CLIP_AUDIO || r.type == R_CLIP_QUAL) {
             FillRound(dc, card, S(14), hot ? kCardHover : kCard, hot ? kBorderHot : kBorder);
-            DrawText2(dc, g.fBold, kText, { card.left + pad, card.top, card.left + pad + S(160), card.bottom }, r.type == R_CLIP_LEN ? L"Rückblick" : (r.type == R_CLIP_AUDIO ? L"Ton" : L"Clip-Ordner"), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            DrawText2(dc, g.fBold, kText, { card.left + pad, card.top, card.left + pad + S(160), card.bottom }, r.type == R_CLIP_LEN ? L"Rückblick" : (r.type == R_CLIP_QUAL ? L"Qualität" : r.type == R_CLIP_AUDIO ? L"Ton" : L"Clip-Ordner"), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             DrawText2(dc, g.fBold, kBoost, { card.left + pad + S(160), card.top, card.right - pad, card.bottom },
-                      r.type == R_CLIP_LEN ? (std::to_wstring(g.cfg.clipSeconds) + L" Sekunden") : (r.type == R_CLIP_AUDIO ? std::wstring(boostmode::ClipAudioName(g.cfg.clipAudio)) : std::wstring(L"Öffnen")), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                      r.type == R_CLIP_LEN ? (std::to_wstring(g.cfg.clipSeconds) + L" Sekunden") : (r.type == R_CLIP_QUAL ? std::wstring(boostmode::ClipQualityName(g.cfg.clipQuality)) : r.type == R_CLIP_AUDIO ? std::wstring(boostmode::ClipAudioName(g.cfg.clipAudio)) : std::wstring(L"Öffnen")), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             continue;
         }
         if (r.type == R_CROSS_STYLE || r.type == R_CROSS_COLOR || r.type == R_CROSS_SIZE) {

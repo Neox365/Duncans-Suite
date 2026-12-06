@@ -76,6 +76,7 @@ struct Settings {
     int crossStyle = 0, crossColor = 0, crossSize = 1;
     bool optClip = false;                 // Video-Clips: Rueckblick-Aufnahme (letzte Sekunden per Tastenkuerzel speichern)
     int clipSeconds = 30;                 // Rueckblick: 15, 30 oder 60 Sekunden
+    int clipQuality = 1;                  // Video-Clips: Qualitaet 0 sparsam (30 Bilder/s, kleinere Dateien), 1 normal, 2 hoch (60 Bilder/s)
     int clipAudio = 0;                    // Video-Clips: Ton 0 aus, 1 Systemton, 2 Systemton + Mikrofon
     bool optMouse = false;                // Zock-Modus: Mausbeschleunigung ("Zeigerbeschleunigung verbessern") aus, solange er laeuft
     bool optOverlay = false;              // Overlay im Spiel (Statusleiste + Panel)
@@ -89,6 +90,9 @@ bool SetMouseAccel(const int v[3]);
 void MouseAccelOff(const int cur[3], int out[3]);       // gleiche Schwellen, Beschleunigung 0
 int ClampClipAudio(int a);                // 0 ... 2
 const wchar_t* ClipAudioName(int a);      // "aus", "Systemton", "Systemton + Mikrofon"
+int ClampClipQuality(int q);              // 0 ... 2, sonst 1
+const wchar_t* ClipQualityName(int q);    // "Sparsam (30 Bilder/s, klein)", "Normal (30 Bilder/s)", "Hoch (60 Bilder/s)"
+void ClipQualityParams(int q, int& fps, int& bitratePercent);
 int ClampClipSeconds(int s);              // auf den naechsten erlaubten Wert (15/30/60)
 int NextClipSeconds(int s);               // 15 -> 30 -> 60 -> 15
 // Soll gerade aufgenommen werden? Sind Spiele angehakt: nur wenn eines im Vordergrund ist; sonst immer.

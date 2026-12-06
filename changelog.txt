@@ -148,6 +148,9 @@
 - Läuft im Infobereich ohne Administratorrechte, auf Wunsch mit Windows. In Programmen mit Administratorrechten blockiert Windows das automatische Einfügen; dort liegt der Text in der Zwischenablage.
 
 [DuncansBoost.exe]
+## 0.14.0 | 2026-12-06
+- Neu: Qualität der Video-Clips. Im Bereich „Video-Clips“ wählst du bei „Qualität“ per Klick: Sparsam (30 Bilder pro Sekunde, halbe Bitrate, kleinere Dateien), Normal (30 Bilder pro Sekunde, wie bisher) oder Hoch (60 Bilder pro Sekunde, flüssiger, größere Dateien und etwas mehr Last). Standard bleibt Normal. Eine Änderung startet die Aufnahme neu.
+
 ## 0.13.0 | 2026-11-24
 - Geändert: Die Video-Clips belasten den PC deutlich weniger. Bisher wurde jedes Bild von der Grafikkarte in den Arbeitsspeicher kopiert und vom Prozessor umgerechnet (im Test etwa ein ganzer Prozessorkern bei 1440p und 30 Bildern pro Sekunde). Jetzt bleiben die Bilder auf der Grafikkarte und gehen direkt an den Videokodierer (im Test etwa ein Achtel eines Kerns). Klappt das auf einem Rechner nicht, zum Beispiel bei HDR oder ohne passenden Kodierer, nimmt Boost von selbst wieder den alten Weg.
 - Behoben: In der Beschreibung der Video-Clips fehlte im Ordnernamen weiter ein Zeichen („VideosBoost-Clips“). Die Korrektur aus 0.12.0 war nicht im Programm angekommen.
