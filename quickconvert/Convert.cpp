@@ -1,4 +1,5 @@
 #include "Convert.h"
+#include "Render.h"
 
 #include <windows.h>
 #include <wincodec.h>
@@ -77,12 +78,14 @@ const GUID& ContainerOf(ImageFmt f) {
         case ImageFmt::Bmp:  return GUID_ContainerFormatBmp;
         case ImageFmt::Heic: return kContainerHeif;
         case ImageFmt::Gif:  return GUID_ContainerFormatGif;
+        case ImageFmt::Tiff: return GUID_ContainerFormatTiff;
         case ImageFmt::Pdf:  break;   // kein WIC-Encoder
+        case ImageFmt::Ico:  break;   // wird selbst geschrieben (PNG-Bilder im ICO-Container)
     }
     return GUID_ContainerFormatPng;
 }
 
-bool HasAlpha(ImageFmt f) { return f == ImageFmt::Png || f == ImageFmt::Webp || f == ImageFmt::Heic || f == ImageFmt::Gif; }
+bool HasAlpha(ImageFmt f) { return f == ImageFmt::Png || f == ImageFmt::Webp || f == ImageFmt::Heic || f == ImageFmt::Gif || f == ImageFmt::Tiff || f == ImageFmt::Ico; }
 bool HasQuality(ImageFmt f) { return f == ImageFmt::Jpeg || f == ImageFmt::Webp || f == ImageFmt::Heic; }
 
 // EXIF-Ausrichtung (1..8) eines JPEG-Frames, sonst 1
@@ -116,8 +119,9 @@ WICBitmapTransformOptions OrientationToTransform(int o) {
 Kind KindOfFile(const std::wstring& path) {
     const std::wstring e = LowerExt(path);
     if (InList(e, {L"png", L"jpg", L"jpeg", L"jpe", L"jfif", L"bmp", L"dib", L"gif", L"tif", L"tiff", L"webp", L"heic", L"heif",
-                   L"jxr", L"wdp", L"ico"}))
+                   L"jxr", L"wdp", L"ico", L"svg"}))
         return Kind::Image;
+    if (e == L"pdf") return Kind::Pdf;
     if (InList(e, {L"mp3", L"wav", L"m4a", L"aac", L"wma", L"flac", L"mp2", L"mp4", L"m4v", L"mov", L"wmv", L"avi", L"mkv",
                    L"webm", L"mpg", L"mpeg", L"3gp", L"asf", L"ts"}))
         return Kind::Media;
@@ -133,6 +137,8 @@ const wchar_t* ImageExt(ImageFmt f) {
         case ImageFmt::Heic: return L"heic";
         case ImageFmt::Gif:  return L"gif";
         case ImageFmt::Pdf:  return L"pdf";
+        case ImageFmt::Tiff: return L"tif";
+        case ImageFmt::Ico:  return L"ico";
     }
     return L"png";
 }
@@ -145,6 +151,8 @@ const wchar_t* AudioExt(AudioFmt f) {
         case AudioFmt::Mp4: return L"mp4";
         case AudioFmt::Mkv: return L"mkv";
         case AudioFmt::Flac: return L"flac";
+        case AudioFmt::Wma: return L"wma";
+        case AudioFmt::Aac: return L"aac";
     }
     return L"mp3";
 }
@@ -153,8 +161,11 @@ int BitrateKbps(AudioFmt f, int quality) {
     quality = std::clamp(quality, 0, 100);
     static const int kMp3[] = {128, 160, 192, 224, 256, 320};   // vom Windows-MP3-Encoder unterstuetzte Stufen bei 44,1 kHz Stereo
     static const int kAac[] = {96, 128, 160, 192};              // vom Windows-AAC-Encoder unterstuetzt
+    static const int kWma[] = {64, 96, 128, 160, 192, 256};     // vom Windows-WMA-Encoder unterstuetzt (44,1 kHz Stereo)
     switch (f) {
         case AudioFmt::Mp3: return kMp3[(quality * 5 + 50) / 100];
+        case AudioFmt::Wma: return kWma[(quality * 5 + 50) / 100];
+        case AudioFmt::Aac:
         case AudioFmt::M4a:
         case AudioFmt::Mkv:
         case AudioFmt::Mp4: return kAac[(quality * 3 + 50) / 100];
@@ -175,9 +186,11 @@ int EncoderKbpsForSize(AudioFmt f, long long maxBytes, double seconds) {
     if (seconds <= 0 || maxBytes <= 0) return 0;
     static const int kMp3[] = {128, 160, 192, 224, 256, 320};
     static const int kAac[] = {96, 128, 160, 192};
+    static const int kWma[] = {48, 64, 80, 96, 128, 160, 192, 256, 320};
     const double allowed = static_cast<double>(maxBytes) * 8 * 0.97 / seconds / 1000.0;     // 3 % Reserve fuer Container und Tags
     int best = 0;
     if (f == AudioFmt::Mp3) { for (int k : kMp3) if (k <= allowed) best = k; }
+    else if (f == AudioFmt::Wma) { for (int k : kWma) if (k <= allowed) best = k; }
     else { for (int k : kAac) if (k <= allowed) best = k; }
     return best;
 }
@@ -229,12 +242,19 @@ void MediaShutdown() { MFShutdown(); }
 // Bilder
 // ---------------------------------------------------------------------------------------------------------------------
 
-bool ConvertImageCore(const std::wstring& src, const std::wstring& dst, ImageFmt fmt, int quality, std::wstring* err, int maxEdge) {
-    if (fmt == ImageFmt::Pdf) { SetErr(err, L"PDF entsteht nur aus mehreren Bildern zusammen"); return false; }
-    Com<IWICImagingFactory> factory;
-    HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
-    if (FAILED(hr)) { SetErr(err, L"WIC nicht verfügbar (" + Hex(hr) + L")"); return false; }
-
+// Bild als 32-Bit-BGRA (nicht vormultipliziert) laden: Ausrichtung (EXIF) angewendet, auf maxEdge verkleinert (nie vergroessert); SVG wird gezeichnet
+// (dort ist Vergroessern erlaubt: maxEdge = Zielkante, 0 = natuerliche Groesse, mindestens 1024 Pixel).
+bool LoadPixels(IWICImagingFactory* factory, const std::wstring& src, int maxEdge, std::vector<BYTE>& px, UINT& w, UINT& h, std::wstring* err) {
+    HRESULT hr = S_OK;
+    if (LowerExt(src) == L"svg") {
+        std::vector<unsigned char> b;
+        unsigned sw = 0, sh = 0;
+        if (!RenderSvg(src, maxEdge, b, sw, sh, err)) return false;
+        px.assign(b.begin(), b.end());
+        w = sw;
+        h = sh;
+        return true;
+    }
     Com<IWICBitmapDecoder> dec;
     hr = factory->CreateDecoderFromFilename(src.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec);
     if (FAILED(hr)) {
@@ -275,7 +295,6 @@ bool ConvertImageCore(const std::wstring& src, const std::wstring& dst, ImageFmt
         *(&cur) = bgra.Get();
     }
 
-    UINT w = 0, h = 0;
     cur->GetSize(&w, &h);
     if (w == 0 || h == 0) { SetErr(err, L"Bild ist leer"); return false; }
     // Verkleinern (hochwertig, nie vergroessern): laengste Kante auf maxEdge
@@ -293,8 +312,24 @@ bool ConvertImageCore(const std::wstring& src, const std::wstring& dst, ImageFmt
         h = nh;
     }
     const UINT stride = w * 4;
-    std::vector<BYTE> px(static_cast<size_t>(stride) * h);
+    px.assign(static_cast<size_t>(stride) * h, 0);
     if (FAILED(pixSrc->CopyPixels(nullptr, stride, static_cast<UINT>(px.size()), px.data()))) { SetErr(err, L"Bild kann nicht gelesen werden"); return false; }
+    return true;
+}
+
+bool ConvertToIco(const std::wstring& src, const std::wstring& dst, std::wstring* err);
+
+bool ConvertImageCore(const std::wstring& src, const std::wstring& dst, ImageFmt fmt, int quality, std::wstring* err, int maxEdge) {
+    if (fmt == ImageFmt::Pdf) { SetErr(err, L"PDF entsteht nur aus mehreren Bildern zusammen"); return false; }
+    if (fmt == ImageFmt::Ico) return ConvertToIco(src, dst, err);
+    Com<IWICImagingFactory> factory;
+    HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+    if (FAILED(hr)) { SetErr(err, L"WIC nicht verfügbar (" + Hex(hr) + L")"); return false; }
+
+    std::vector<BYTE> px;
+    UINT w = 0, h = 0;
+    if (!LoadPixels(factory.Get(), src, maxEdge, px, w, h, err)) return false;
+    const UINT stride = w * 4;
 
     // Formate ohne Transparenz: auf Weiss setzen
     if (!HasAlpha(fmt)) {
@@ -341,6 +376,16 @@ bool ConvertImageCore(const std::wstring& src, const std::wstring& dst, ImageFmt
             v.vt = VT_R4;
             v.fltVal = std::clamp(quality, 1, 100) / 100.0f;
             bag->Write(1, &opt, &v);   // Fehler ignorieren: dann gilt der Standardwert des Codecs
+        }
+        if (fmt == ImageFmt::Tiff) {                       // verlustfrei, aber kleiner als unkomprimiert (ZIP)
+            PROPBAG2 opt = {};
+            wchar_t name[] = L"TiffCompressionMethod";
+            opt.pstrName = name;
+            VARIANT v;
+            VariantInit(&v);
+            v.vt = VT_UI1;
+            v.bVal = 6;   // WICTiffCompressionZIP
+            bag->Write(1, &opt, &v);
         }
         if (FAILED(out->Initialize(bag.Get())) || FAILED(out->SetSize(w, h))) break;
         WICPixelFormatGUID pf = GUID_WICPixelFormat32bppBGRA;
@@ -400,7 +445,8 @@ std::wstring MbText(long long bytes) {
 }  // namespace
 
 bool ConvertImage(const std::wstring& src, const std::wstring& dst, ImageFmt fmt, int quality, std::wstring* err, int maxEdge, long long maxBytes) {
-    if (maxBytes <= 0 || fmt == ImageFmt::Pdf) return ConvertImageCore(src, dst, fmt, quality, err, maxEdge);
+    if (fmt == ImageFmt::Ico && maxBytes > 0) { SetErr(err, L"Eine Zielgröße geht bei ICO nicht – ein Symbol hat feste Größen"); return false; }
+    if (maxBytes <= 0 || fmt == ImageFmt::Pdf || fmt == ImageFmt::Ico) return ConvertImageCore(src, dst, fmt, quality, err, maxEdge);
     // Zieldateigroesse: je Bildkante die hoechste Qualitaet suchen, die passt (Halbierungssuche), sonst naechste kleinere Kante
     const bool hasQ = HasQuality(fmt);
     const int top = std::clamp(quality, 1, 100), lowest = 25;
@@ -536,10 +582,172 @@ bool ConvertImagesToPdf(const std::vector<std::wstring>& srcs, const std::wstrin
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Symbol (ICO): mehrere Groessen, jeweils als PNG im ICO-Container (ab Windows Vista ueblich)
+// ---------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// BGRA-Pixel als PNG in den Speicher schreiben
+bool EncodePngMemory(IWICImagingFactory* f, const BYTE* bgra, UINT w, UINT h, std::string& out) {
+    Com<IWICBitmap> bmp;
+    if (FAILED(f->CreateBitmapFromMemory(w, h, GUID_WICPixelFormat32bppBGRA, w * 4, w * h * 4, const_cast<BYTE*>(bgra), &bmp))) return false;
+    IStream* st = nullptr;
+    if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &st)) || !st) return false;
+    bool ok = false;
+    do {
+        Com<IWICBitmapEncoder> enc;
+        if (FAILED(f->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) || FAILED(enc->Initialize(st, WICBitmapEncoderNoCache))) break;
+        Com<IWICBitmapFrameEncode> fr;
+        Com<IPropertyBag2> bag;
+        if (FAILED(enc->CreateNewFrame(&fr, &bag)) || FAILED(fr->Initialize(bag.Get())) || FAILED(fr->SetSize(w, h))) break;
+        WICPixelFormatGUID pf = GUID_WICPixelFormat32bppBGRA;
+        if (FAILED(fr->SetPixelFormat(&pf)) || pf != GUID_WICPixelFormat32bppBGRA) break;
+        if (FAILED(fr->WriteSource(bmp.Get(), nullptr)) || FAILED(fr->Commit()) || FAILED(enc->Commit())) break;
+        STATSTG stat = {};
+        if (FAILED(st->Stat(&stat, STATFLAG_NONAME))) break;
+        LARGE_INTEGER zero = {};
+        if (FAILED(st->Seek(zero, STREAM_SEEK_SET, nullptr))) break;
+        out.resize(stat.cbSize.LowPart);
+        ULONG got = 0;
+        if (FAILED(st->Read(&out[0], stat.cbSize.LowPart, &got)) || got != stat.cbSize.LowPart) break;
+        ok = true;
+    } while (false);
+    st->Release();
+    return ok;
+}
+
+// px (BGRA, w x h) auf Groesse fw x fh bringen (hochwertig, mit vormultipliziertem Alpha, damit an transparenten Raendern keine Farbsaeume entstehen)
+bool ScaleBgra(IWICImagingFactory* f, const std::vector<BYTE>& px, UINT w, UINT h, UINT fw, UINT fh, std::vector<BYTE>& out) {
+    out.assign(static_cast<size_t>(fw) * fh * 4, 0);
+    if (fw == w && fh == h) { out = px; return true; }
+    Com<IWICBitmap> bmp;
+    if (FAILED(f->CreateBitmapFromMemory(w, h, GUID_WICPixelFormat32bppBGRA, w * 4, w * h * 4, const_cast<BYTE*>(px.data()), &bmp))) return false;
+    Com<IWICFormatConverter> pre, back;
+    Com<IWICBitmapScaler> sc;
+    if (FAILED(f->CreateFormatConverter(&pre)) || FAILED(pre->Initialize(bmp.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) return false;
+    if (FAILED(f->CreateBitmapScaler(&sc)) || FAILED(sc->Initialize(pre.Get(), fw, fh, WICBitmapInterpolationModeHighQualityCubic))) return false;
+    if (FAILED(f->CreateFormatConverter(&back)) || FAILED(back->Initialize(sc.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) return false;
+    return SUCCEEDED(back->CopyPixels(nullptr, fw * 4, static_cast<UINT>(out.size()), out.data()));
+}
+
+}  // namespace
+
+bool ConvertToIco(const std::wstring& src, const std::wstring& dst, std::wstring* err) {
+    Com<IWICImagingFactory> factory;
+    HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+    if (FAILED(hr)) { SetErr(err, L"WIC nicht verfügbar (" + Hex(hr) + L")"); return false; }
+    std::vector<BYTE> px;
+    UINT w = 0, h = 0;
+    if (!LoadPixels(factory.Get(), src, 256, px, w, h, err)) return false;      // Symbole sind hoechstens 256 Pixel gross
+    if (w == 0 || h == 0) { SetErr(err, L"Bild ist leer"); return false; }
+    const UINT longest = std::max(w, h);
+    std::vector<int> sizes;
+    for (int s : {16, 24, 32, 48, 64, 128, 256}) if (static_cast<UINT>(s) <= longest) sizes.push_back(s);
+    if (sizes.empty()) sizes.push_back(16);                                      // sehr kleine Bilder: nur die kleinste Groesse
+    std::vector<std::string> pngs;
+    for (int s : sizes) {
+        const double scale = std::min(static_cast<double>(s) / w, static_cast<double>(s) / h);
+        const UINT fw = std::clamp<UINT>(static_cast<UINT>(std::lround(w * scale)), 1, static_cast<UINT>(s)), fh = std::clamp<UINT>(static_cast<UINT>(std::lround(h * scale)), 1, static_cast<UINT>(s));
+        std::vector<BYTE> scaled;
+        if (!ScaleBgra(factory.Get(), px, w, h, fw, fh, scaled)) { SetErr(err, L"Bild lässt sich nicht verkleinern"); return false; }
+        std::vector<BYTE> canvas(static_cast<size_t>(s) * s * 4, 0);            // quadratisch, transparent, Bild mittig
+        const UINT ox = (static_cast<UINT>(s) - fw) / 2, oy = (static_cast<UINT>(s) - fh) / 2;
+        for (UINT y = 0; y < fh; ++y) memcpy(&canvas[(static_cast<size_t>(oy + y) * s + ox) * 4], &scaled[static_cast<size_t>(y) * fw * 4], static_cast<size_t>(fw) * 4);
+        std::string png;
+        if (!EncodePngMemory(factory.Get(), canvas.data(), static_cast<UINT>(s), static_cast<UINT>(s), png)) { SetErr(err, L"PNG-Encoder von Windows nicht verfügbar"); return false; }
+        pngs.push_back(std::move(png));
+    }
+    std::string ico;
+    auto p16 = [&](unsigned v) { ico += static_cast<char>(v & 0xFF); ico += static_cast<char>((v >> 8) & 0xFF); };
+    auto p32 = [&](unsigned v) { p16(v & 0xFFFF); p16(v >> 16); };
+    p16(0); p16(1); p16(static_cast<unsigned>(sizes.size()));                       // ICONDIR: Typ 1 = Symbol
+    size_t offset = 6 + 16 * sizes.size();
+    for (size_t i = 0; i < sizes.size(); ++i) {                                     // ICONDIRENTRY: 0 steht fuer 256
+        ico += static_cast<char>(sizes[i] >= 256 ? 0 : sizes[i]);
+        ico += static_cast<char>(sizes[i] >= 256 ? 0 : sizes[i]);
+        ico += '\0'; ico += '\0';
+        p16(1); p16(32);
+        p32(static_cast<unsigned>(pngs[i].size()));
+        p32(static_cast<unsigned>(offset));
+        offset += pngs[i].size();
+    }
+    for (const std::string& p : pngs) ico += p;
+    HANDLE f = CreateFileW(dst.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD wr = 0;
+    const bool ok = f != INVALID_HANDLE_VALUE && WriteFile(f, ico.data(), static_cast<DWORD>(ico.size()), &wr, nullptr) && wr == ico.size();
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    if (!ok) { DeleteFileW(dst.c_str()); SetErr(err, L"Zieldatei kann nicht geschrieben werden"); return false; }
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PDF -> Bilder
+// ---------------------------------------------------------------------------------------------------------------------
+
+bool ConvertPdfToImages(const std::wstring& src, ImageFmt fmt, int quality, int maxEdge, long long maxBytes, const std::atomic<bool>& cancel,
+                        const std::function<void(int)>& progress, const std::function<std::wstring(int, int)>& targetFor,
+                        std::wstring* err, int* pages, std::wstring* firstOut) {
+    if (fmt == ImageFmt::Pdf) { SetErr(err, L"Eine PDF-Datei lässt sich nicht in PDF umwandeln – wähle ein Bildformat als Ziel"); return false; }
+    std::vector<std::wstring> written;
+    std::wstring failure;
+    auto cleanup = [&]() { for (const std::wstring& w : written) DeleteFileW(w.c_str()); written.clear(); };
+    const bool ok = ForEachPdfPage(src, 200, 8000, [&](int page, int count, const std::vector<unsigned char>& png) {
+        if (cancel.load()) { failure = L"Abgebrochen"; return false; }
+        const std::wstring target = targetFor(page, count);
+        const std::wstring tmp = target + L".tmp.png";
+        HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        DWORD wr = 0;
+        const bool wrote = f != INVALID_HANDLE_VALUE && WriteFile(f, png.data(), static_cast<DWORD>(png.size()), &wr, nullptr) && wr == png.size();
+        if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+        std::wstring e;
+        const bool conv = wrote && ConvertImage(tmp, target, fmt, quality, &e, maxEdge, maxBytes);
+        DeleteFileW(tmp.c_str());
+        if (!conv) { failure = L"Seite " + std::to_wstring(page + 1) + L": " + (e.empty() ? L"kann nicht geschrieben werden" : e); return false; }
+        written.push_back(target);
+        if (pages) *pages = count;
+        if (firstOut && page == 0) *firstOut = target;
+        if (progress) progress((page + 1) * 100 / count);
+        return true;
+    }, err);
+    if (!ok) {
+        cleanup();
+        if (!failure.empty()) SetErr(err, failure);
+        return false;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Audio / Video
 // ---------------------------------------------------------------------------------------------------------------------
 
 namespace {
+
+// Passender Windows-Media-Audio-Typ (44,1 kHz, Stereo, 16 Bit) fuer eine Bitrate: die Block-Ausrichtung gibt der Encoder vor
+IMFMediaType* PickWmaType(int kbps) {
+    IMFCollection* col = nullptr;
+    if (FAILED(MFTranscodeGetAudioOutputAvailableTypes(MFAudioFormat_WMAudioV8, MFT_ENUM_FLAG_ALL, nullptr, &col)) || !col) return nullptr;
+    DWORD n = 0;
+    col->GetElementCount(&n);
+    IMFMediaType* best = nullptr;
+    for (DWORD i = 0; i < n && !best; ++i) {
+        IUnknown* u = nullptr;
+        if (FAILED(col->GetElement(i, &u)) || !u) continue;
+        IMFMediaType* t = nullptr;
+        if (SUCCEEDED(u->QueryInterface(IID_PPV_ARGS(&t))) && t) {
+            UINT32 ch = 0, sr = 0, bps = 0, bits = 0;
+            t->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &ch);
+            t->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &sr);
+            t->GetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, &bps);
+            t->GetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, &bits);
+            if (ch == 2 && sr == 44100 && bits == 16 && static_cast<int>(bps * 8 / 1000) == kbps) { best = t; t = nullptr; }
+            if (t) t->Release();
+        }
+        u->Release();
+    }
+    col->Release();
+    return best;
+}
 
 constexpr UINT32 kRate = 44100, kChannels = 2, kBits = 16;
 
@@ -1207,12 +1415,22 @@ bool ConvertMedia(const std::wstring& src, const std::wstring& dst, AudioFmt fmt
             out->SetGUID(MF_MT_SUBTYPE, fmt == AudioFmt::Mp3 ? MFAudioFormat_MP3 : (fmt == AudioFmt::Flac ? MFAudioFormat_FLAC : MFAudioFormat_AAC));
             out->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, kChannels);
             out->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kRate);
-            if (fmt == AudioFmt::M4a || fmt == AudioFmt::Flac) out->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, kBits);   // der MP3-Encoder kennt das Attribut nicht
+            if (fmt == AudioFmt::M4a || fmt == AudioFmt::Aac || fmt == AudioFmt::Flac) out->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, kBits);   // der MP3-Encoder kennt das Attribut nicht
             out->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, fmt == AudioFmt::Flac ? kRate * kChannels * kBits / 8 : kbps * 1000 / 8);
             out->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 1);
             if (fmt == AudioFmt::M4a) {
                 out->SetUINT32(MF_MT_AAC_PAYLOAD_TYPE, 0);
                 out->SetUINT32(MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, 0x29);
+            }
+            if (fmt == AudioFmt::Aac) {                   // .aac: reiner AAC-Datenstrom mit ADTS-Kopf je Block, ohne MP4-Container
+                out->SetUINT32(MF_MT_AAC_PAYLOAD_TYPE, 1);
+                out->SetUINT32(MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, 0x29);
+            }
+            if (fmt == AudioFmt::Wma) {                   // der Encoder gibt vor, welche Stufen es gibt (und die Block-Ausrichtung dazu)
+                IMFMediaType* wma = PickWmaType(kbps);
+                if (!wma) { why = L"Der WMA-Encoder von Windows kennt diese Stufe nicht (" + std::to_wstring(kbps) + L" kbit/s)"; break; }
+                out.Reset();
+                *(&out) = wma;
             }
             hr = writer->AddStream(out.Get(), &sinkStream);
             if (FAILED(hr)) { why = L"Dieser Windows-Encoder ist nicht verfügbar (" + Hex(hr) + L")"; break; }

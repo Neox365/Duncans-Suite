@@ -681,6 +681,13 @@
 - Automatische Sperre nach 5 Minuten Inaktivität (abschaltbar), Master-Passwort änderbar, Bremse bei falschen Eingaben.
 
 [DuncansQuickConvert.exe]
+## 0.5.0 | 2026-12-06
+- Neu: PDF-Seiten als Bilder. PDF-Dateien lassen sich jetzt hinzufügen; jede Seite wird als Bild in dem gewählten Format gespeichert (PNG, JPG, WEBP, BMP, HEIC, GIF, TIFF), mit 200 dpi (A4 etwa 1654 × 2339 Pixel, längste Kante höchstens 8000 Pixel). Die Dateien heißen „Name - Seite 1.png“, „Name - Seite 2.png“ und so weiter, bei nur einer Seite einfach „Name.png“. Die Bildgröße und Größenlimit gelten auch hier. Passwortgeschützte PDF-Dateien meldet das Programm; wird abgebrochen oder schlägt eine Seite fehl, bleibt keine halbe Seitenfolge zurück. Das Gegenstück „Bilder zu PDF“ gibt es seit 0.3.2.
+- Neu: SVG als Eingabe. Vektorgrafiken (Logos, Symbole, Zeichnungen) werden mit Direct2D gezeichnet und lassen sich in alle Bildformate umwandeln. Ohne Bildgröße wird die längste Kante auf mindestens 1024 Pixel gezogen (Vektoren werden dabei nicht unscharf), mit einer Bildgröße genau auf diesen Wert. Transparenz bleibt in PNG, WEBP, GIF und TIFF erhalten. SVG braucht Windows 10 ab Version 1703.
+- Neu: Zielformat TIFF (verlustfrei mit ZIP-Kompression, auch mit Transparenz) für Scans und Druck.
+- Neu: Zielformat ICO für Programm- und Website-Symbole. Aus einem Bild entstehen die Größen 16, 24, 32, 48, 64, 128 und 256 Pixel in einer Datei (nur die, die das Bild hergibt; nicht quadratische Bilder werden mittig auf eine durchsichtige quadratische Fläche gesetzt). Eine Zielgröße gibt es für ICO nicht.
+- Neu: Zielformate WMA (Windows Media Audio, 64 bis 256 kbit/s nach dem Regler) und AAC (reiner AAC-Datenstrom als .aac, 96 bis 192 kbit/s) in der Audio/Video-Leiste, auch aus Videos. Mit Größenlimit passt das Programm die Stufe an, wie bei MP3 und M4A.
+- Geändert: Die Formatreihen sind länger geworden; bei schmalem Fenster werden die Knöpfe schmaler, und das Fenster lässt sich nicht mehr schmaler als 820 Pixel ziehen.
 ## 0.4.3 | 2026-11-14
 - Geändert: Rechtsklick- und Auswahlmenüs erscheinen jetzt im dunklen Design statt hell.
 ## 0.4.2 | 2026-11-12
