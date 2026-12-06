@@ -46,6 +46,7 @@ struct Settings {
     int  balance = 0;           // Links/Rechts-Ausgleich in dB: negativ = links lauter (rechts wird leiser), positiv = rechts lauter
     bool mono = false;          // beide Seiten bekommen denselben Ton (Mittelwert aus links und rechts)
     int  delay = 0;             // Laufzeitausgleich in ms: negativ = linke Seite spaeter, positiv = rechte Seite spaeter (z. B. ungleich aufgestellte Lautsprecher)
+    int  micFx = 0;             // Mikrofon-Veredelung (Plugin): 0 aus, 1 leicht, 2 normal, 3 stark; Rauschfilter, Kompressor und De-Esser fuer das Mikrofon unten (micDevice). Gilt nur auf diesem PC
     int  micMode = 0;           // Mikrofon-Equalizer: 0 aus, 1 Stimme klarer, 2 Rumpeln weg (Hochpass), 3 beides. Gilt nur auf diesem PC, nicht in Profilen
     std::wstring micDevice;     // Anzeigename des Mikrofons, auf das micMode wirkt
     StageSettings stage;        // Raumklang (Crossfeed, Buehnenbreite, Raum); wird zu einer Impulsantwort gerechnet
@@ -81,13 +82,16 @@ int TotalPreampDb(const Settings& s);
 
 // Text der Konfigurationsdatei fuer Equalizer APO (ASCII, Zeilenende CRLF). irFile: absoluter Pfad der Impulsantwort, wie APO ihn lesen soll
 // (leer = keine Faltung; unsichere Pfade werden verworfen).
-std::string BuildConfig(const Settings& s, const std::string& irFile = std::string(), const std::string& stageFile = std::string(), const std::string& fxFile = std::string(), const std::string& compFile = std::string());
+std::string BuildConfig(const Settings& s, const std::string& irFile = std::string(), const std::string& stageFile = std::string(), const std::string& fxFile = std::string(), const std::string& compFile = std::string(), const std::string& micFile = std::string());
 // Kompressor: Plugin (DuncansComp.dll in VSTPlugins) und seine Einstellungsdatei (config\duncans-comp.ini)
 extern const wchar_t* const kCompDllName;
 extern const wchar_t* const kCompIniName;
 int ClampComp(int level);                        // 0 ... 3, sonst 0
 const wchar_t* CompName(int level);              // "aus", "sanft", "normal", "stark"
-std::string CompIniText(int level, int harm = 0, int air = 0);              // Inhalt der Einstellungsdatei fuer die Stufe
+std::string CompIniText(int level, int harm = 0, int air = 0);
+extern const wchar_t* const kMicDllName;         // Kopie des Plugins fuer das Mikrofon (liest duncans-mic.ini)
+extern const wchar_t* const kMicIniName;
+std::string MicIniText(int level);               // Einstellungen der Mikrofon-Veredelung fuer die Stufe 0 ... 3              // Inhalt der Einstellungsdatei fuer die Stufe
 int ClampLevel(int level);                       // Stufe 0 ... 3, sonst 0 (gilt fuer alle Veredelungs-Stufen)
 int ClampHarm(int level);                        // 0 ... 3, sonst 0
 const wchar_t* HarmName(int level);              // "aus", "leicht", "normal", "stark"
@@ -140,6 +144,19 @@ Settings BypassSettings(const Settings& s);
 
 // Anzeigename des Standard-Ausgabegeraets (leer, wenn nicht ermittelbar)
 std::wstring DefaultOutputName();
+
+// Diagnose: laeuft Equalizer APO auf dem Standard-Ausgabegeraet? (Equalizer APO wirkt nur auf Geraeten, die im Geraete-Auswahlprogramm angehakt sind,
+// und nur, solange die Windows-Audioverbesserungen des Geraets nicht ausgeschaltet sind.)
+enum class ApoState { Unknown, Active, NotInstalled, EnhancementsOff };
+struct DeviceDiag {
+    std::wstring name;                      // Anzeigename des Geraets
+    std::wstring id;                        // Kennung des Geraets (fuer "Ignorieren")
+    ApoState state = ApoState::Unknown;
+};
+// fxValues: Textwerte aus dem Schluessel FxProperties des Geraets; disableSysFx: 1 = Verbesserungen aus, 0 = an, -1 = unbekannt
+ApoState ClassifyApo(const std::vector<std::wstring>& fxValues, int disableSysFx);
+std::wstring EndpointGuid(const std::wstring& endpointId);   // "{0.0.0.00000000}.{guid}" -> "{guid}", sonst leer
+DeviceDiag DiagnoseDefaultDevice();
 
 // Eigene Einstellungen (%LOCALAPPDATA%\DuncansEqualizer\settings.txt)
 std::wstring SettingsPath();

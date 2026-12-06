@@ -38,7 +38,7 @@ using std::min;
 #include "Spectrum.h"
 
 #ifndef APP_VERSION
-#define APP_VERSION L"0.29.0"   // normalerweise aus CMake
+#define APP_VERSION L"0.30.0"   // normalerweise aus CMake
 #endif
 
 #ifdef _MSC_VER
@@ -65,6 +65,7 @@ const UINT WM_NAME_DONE = WM_APP + 1;      // wParam = 1: Name uebernehmen, 0: a
 enum HitId {
     H_NONE = -1, H_HERO = 1, H_BASS = 2, H_VOICE = 3, H_NIGHT = 8, H_DOWNLOAD = 4, H_RECHECK = 5, H_CONFIGURATOR = 6, H_ADMIN = 7,
     H_AUTOSTART = 220, H_KEEP = 221,
+    H_DIAG = 232, H_DIAGIGNORE = 233,   // Hinweisleiste: Geraet einrichten (oder Windows-Einstellungen), Hinweis ignorieren
     H_CROSS = 230,      // Crossfeed-Karte auf der Seite Raumklang
     H_FX = 400,         // 400 .. 423: Karte Klang-Veredelung, je Zeile vier Stufen (Zeile * 4 + Stufe)
     H_PRESET = 10,      // 10 .. 10 + Anzahl Voreinstellungen
@@ -96,6 +97,9 @@ struct App {
     eq::Settings cfg;
     std::wstring settingsPath;
     std::wstring installDir;                       // leer = Equalizer APO nicht gefunden
+    eq::DeviceDiag diag;                           // Diagnose: laeuft Equalizer APO auf dem Standard-Ausgabegeraet?
+    std::wstring diagIgnored;                      // fuer dieses Geraet (Kennung) wurde der Hinweis weggeklickt
+    RECT diagBar{}, diagBtn{}, diagIgnoreBtn{};
     bool needAdmin = false;                        // Schreiben im Ordner von Equalizer APO wurde verweigert
     RECT hero{}, heroToggle{}, adminBar{}, adminBtn{}, presetRect[8]{}, panel{}, band[eq::kBands + 1]{}, btnReset{}, cardBass{}, cardVoice{}, cardNight{}, cardCross{}, fxCard{}, btnOptions{}, confBtn{},
          setup{}, dlBtn{}, recheckBtn{}, footer{};
@@ -810,6 +814,12 @@ void SoundMenu() {                                  // Knopf "Klang ...": Filter
     for (size_t i = 0; i < mics.size(); ++i)
         AppendMenuW(mic, MF_STRING | (g.cfg.micDevice == mics[i] ? MF_CHECKED : 0), static_cast<UINT_PTR>(400 + i), mics[i].c_str());
     AppendMenuW(menu, MF_POPUP | (g.cfg.micMode != 0 ? MF_CHECKED : 0), reinterpret_cast<UINT_PTR>(mic), g.cfg.micMode ? (std::wstring(L"Mikrofon: ") + kMicModes[g.cfg.micMode]).c_str() : L"Mikrofon-Equalizer");
+    static const wchar_t* const kMicFx[] = { L"Aus", L"Leicht", L"Normal", L"Stark" };
+    HMENU mfx = CreatePopupMenu();
+    for (int i = 0; i < 4; ++i)
+        AppendMenuW(mfx, MF_STRING | (g.cfg.micFx == i ? MF_CHECKED : 0), static_cast<UINT_PTR>(500 + i), kMicFx[i]);
+    AppendMenuW(menu, MF_POPUP | (g.cfg.micFx != 0 ? MF_CHECKED : 0), reinterpret_cast<UINT_PTR>(mfx),
+                g.cfg.micFx ? (std::wstring(L"Mikrofon-Veredelung: ") + kMicFx[g.cfg.micFx]).c_str() : L"Mikrofon-Veredelung (Rauschfilter, Kompressor, De-Esser)");
     POINT pt{ g.btnImport.left, g.btnImport.bottom };
     ClientToScreen(g.hwnd, &pt);
     const int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_TOPALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, g.hwnd, nullptr);
@@ -829,6 +839,14 @@ void SoundMenu() {                                  // Knopf "Klang ...": Filter
         Changed();
         if (g.cfg.micMode && eq::MicDeviceKey(g.cfg.micDevice).empty()) SetStatus(L"Der Name dieses Mikrofons enthält zu wenige einfache Zeichen; bitte ein anderes wählen", kOrange);
         else SetStatus(g.cfg.micMode ? L"Mikrofon-Filter an. Equalizer APO muss auch für das Mikrofon eingerichtet sein (Configurator → Capture devices)" : L"Mikrofon-Filter aus", g.cfg.micMode ? kGreen : kTextDim);
+    }
+    else if (cmd >= 500 && cmd < 504) {
+        g.cfg.micFx = cmd - 500;
+        if (g.cfg.micFx && (g.cfg.micDevice.empty() || eq::MicDeviceKey(g.cfg.micDevice).empty()) && !mics.empty()) g.cfg.micDevice = mics[0];
+        Changed();
+        if (g.cfg.micFx && eq::MicDeviceKey(g.cfg.micDevice).empty()) SetStatus(L"Es ist kein passendes Mikrofon gewählt; bitte unter „Mikrofon-Equalizer“ eines wählen", kOrange);
+        else if (g.cfg.micFx) SetStatus(L"Mikrofon-Veredelung an für „" + g.cfg.micDevice + L"“. Equalizer APO muss auch für das Mikrofon eingerichtet sein (Geräteauswahl, Aufnahmegeräte)", kGreen);
+        else SetStatus(L"Mikrofon-Veredelung aus", kTextDim);
     }
     else if (cmd >= 400 && cmd < 400 + static_cast<int>(mics.size())) {
         g.cfg.micDevice = mics[static_cast<size_t>(cmd - 400)];
@@ -969,6 +987,24 @@ float MixFromX(int i, int x) {
     return r.right > r.left ? std::clamp(static_cast<float>(x - r.left) / static_cast<float>(r.right - r.left), 0.f, 1.f) : 0.f;
 }
 
+bool ShowDiag() {
+    return !g.installDir.empty() && (g.diag.state == eq::ApoState::NotInstalled || g.diag.state == eq::ApoState::EnhancementsOff) && g.diag.id != g.diagIgnored;
+}
+
+void RefreshDiag() {                                // Standard-Ausgabegeraet pruefen; bei einer Aenderung die Oberflaeche neu anordnen
+    eq::DeviceDiag now = eq::DiagnoseDefaultDevice();
+    wchar_t fake[8] = {};
+    if (GetEnvironmentVariableW(L"DUNCANS_EQ_FAKEDIAG", fake, 8) > 0 && fake[0]) {       // nur zum Testen der Hinweisleiste: "none" oder "off"
+        now.state = fake[0] == L'o' ? eq::ApoState::EnhancementsOff : eq::ApoState::NotInstalled;
+        if (now.name.empty()) now.name = L"Testgerät";
+        if (now.id.empty()) now.id = L"test";
+    }
+    if (now.id == g.diag.id && now.state == g.diag.state && now.name == g.diag.name) return;
+    g.diag = now;
+    Layout();
+    InvalidateRect(g.hwnd, nullptr, FALSE);
+}
+
 void Layout() {
     RECT cr; GetClientRect(g.hwnd, &cr);
     const bool wide = cr.right >= S(900);
@@ -980,6 +1016,7 @@ void Layout() {
     g.heroToggle = heroH ? RECT{ g.hero.right - S(18) - S(64), g.hero.top + (S(96) - S(34)) / 2, g.hero.right - S(18), g.hero.top + (S(96) - S(34)) / 2 + S(34) } : RECT{};
     int y = g.hero.bottom + S(14);
     g.adminBar = g.adminBtn = RECT{};
+    g.diagBar = g.diagBtn = g.diagIgnoreBtn = RECT{};
     g.tabRect[0] = g.tabRect[1] = g.stageAB = g.stageCard = g.stageOn = g.stageTest = g.stageHead = g.stageSurr = g.sliderCard = g.stagePrev = RECT{};
     g.cardCross = g.fxCard = g.autoCard = RECT{};
     for (RECT& r : g.roomChip) r = RECT{};
@@ -1115,6 +1152,22 @@ void Layout() {
         ReleaseDC(g.hwnd, bdc);
         g.stageAB = { g.stagePrev.right - S(14) - bw, g.stagePrev.top + S(10), g.stagePrev.right - S(14), g.stagePrev.top + S(10) + S(34) };
     }
+    {   // Hinweis "Equalizer APO laeuft auf dem Standardgeraet nicht": in der Kopfzeile zwischen Titel und Reitern, damit nichts nach unten rutscht
+        g.diagBar = g.diagBtn = g.diagIgnoreBtn = RECT{};
+        if (ShowDiag()) {
+            HDC hdc = GetDC(g.hwnd);
+            const bool off = g.diag.state == eq::ApoState::EnhancementsOff;
+            const int tx = S(28) + TextWidth(hdc, g.fTitle, kTitle) + S(28);
+            const int bw = TextWidth(hdc, g.fBold, off ? L"Einstellungen" : L"Einrichten") + S(28), iw = TextWidth(hdc, g.fBold, L"Ignorieren") + S(28);
+            ReleaseDC(g.hwnd, hdc);
+            const int right = g.tabRect[0].left - S(16);
+            if (right - tx >= S(440)) {
+                g.diagBar = { tx, S(20), right, S(66) };
+                g.diagIgnoreBtn = { right - S(8) - iw, g.diagBar.top + S(7), right - S(8), g.diagBar.bottom - S(7) };
+                g.diagBtn = { g.diagIgnoreBtn.left - S(8) - bw, g.diagIgnoreBtn.top, g.diagIgnoreBtn.left - S(8), g.diagIgnoreBtn.bottom };
+            }
+        }
+    }
     LayoutFx();
     LayoutMixerRows();
 }
@@ -1209,7 +1262,17 @@ void Paint(HDC dc, const RECT& cr) {
     DeleteObject(bg);
 
     DrawText2(dc, g.fTitle, kText, { S(28), S(18), cr.right - S(28), S(56) }, kTitle);
-    DrawText2(dc, g.fBody, kTextDim, { S(28), S(54), cr.right - S(28), S(78) }, L"Klang für den ganzen PC – Regler, Voreinstellungen, Bass und Stimmen");
+    if (!(g.diagBar.right > g.diagBar.left)) DrawText2(dc, g.fBody, kTextDim, { S(28), S(54), cr.right - S(28), S(78) }, L"Klang für den ganzen PC – Regler, Voreinstellungen, Bass und Stimmen");   // bei einem Hinweis in der Kopfzeile entfaellt der Untertitel
+
+    if (g.diagBar.right > g.diagBar.left) {         // Hinweis in der Kopfzeile: Equalizer APO laeuft auf dem Standardgeraet nicht
+        const bool off = g.diag.state == eq::ApoState::EnhancementsOff;
+        FillRound(dc, g.diagBar, S(14), Blend(kCard, kOrange, 10), Blend(kBorder, kOrange, 70));
+        const std::wstring msg = off ? L"Windows-Audioverbesserungen sind für „" + g.diag.name + L"“ aus: Du hörst keinen Unterschied."
+                                     : L"Equalizer APO läuft auf „" + g.diag.name + L"“ nicht: Du hörst keinen Unterschied.";
+        DrawText2(dc, g.fSmall, kText, { g.diagBar.left + S(14), g.diagBar.top + S(3), g.diagBtn.left - S(10), g.diagBar.bottom - S(3) }, msg, DT_LEFT | DT_VCENTER | DT_WORDBREAK | DT_END_ELLIPSIS);
+        DrawButton(dc, g.diagBtn, off ? L"Einstellungen" : L"Einrichten", true, g.hover == H_DIAG, g.press == H_DIAG && g.hover == H_DIAG);
+        DrawButton(dc, g.diagIgnoreBtn, L"Ignorieren", false, g.hover == H_DIAGIGNORE, g.press == H_DIAGIGNORE && g.hover == H_DIAGIGNORE);
+    }
 
     // Hero-Karte mit grossem Schalter
     const bool on = g.cfg.enabled;
@@ -1580,6 +1643,10 @@ int HitTest(POINT p) {
         return H_NONE;
     }
     if (g.needAdmin && PtInRect(&g.adminBtn, p)) return H_ADMIN;
+    if (g.diagBar.right > g.diagBar.left) {
+        if (PtInRect(&g.diagBtn, p)) return H_DIAG;
+        if (PtInRect(&g.diagIgnoreBtn, p)) return H_DIAGIGNORE;
+    }
     for (int i = 0; i < 2; ++i) if (PtInRect(&g.tabRect[i], p)) return H_TAB + i;
     if (g.page == 1) {
         if (PtInRect(&g.stageOn, p)) return H_STAGEON;
@@ -1722,6 +1789,11 @@ void Activate(int id) {
     else if (id == H_DOWNLOAD) ShellExecuteW(g.hwnd, L"open", L"https://sourceforge.net/projects/equalizerapo/", nullptr, nullptr, SW_SHOWNORMAL);
     else if (id == H_RECHECK) { Recheck(); Layout(); }
     else if (id == H_ADMIN) { ApplyAsAdmin(); Layout(); }
+    else if (id == H_DIAG) {
+        if (g.diag.state == eq::ApoState::EnhancementsOff) ShellExecuteW(g.hwnd, L"open", L"control.exe", L"mmsys.cpl", nullptr, SW_SHOWNORMAL);     // Sound-Einstellungen: Gerät, Eigenschaften, Erweitert
+        else Activate(H_CONFIGURATOR);                                                                                                           // Geräteauswahl von Equalizer APO
+    }
+    else if (id == H_DIAGIGNORE) { g.diagIgnored = g.diag.id; Layout(); }
     else if (id == H_CONFIGURATOR) {
         // Das Programm zur Geraeteauswahl heisst je nach Version DeviceSelector.exe (ab 1.3) oder Configurator.exe (aelter)
         std::wstring exe;
@@ -1766,6 +1838,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_ACTIVATE:                                  // beim Zurueckkehren (z. B. nach der Installation) neu pruefen
+        if (LOWORD(wp) != WA_INACTIVE && g.hwnd && !g.installDir.empty()) RefreshDiag();      // zurueck im Fenster (zum Beispiel nach der Geraeteauswahl): neu pruefen
         if (LOWORD(wp) != WA_INACTIVE && g.hwnd && g.installDir.empty()) { g.installDir = Detect(); if (!g.installDir.empty()) ApplyNow(); Layout(); InvalidateRect(hwnd, nullptr, FALSE); }
         return 0;
     case WM_MOUSEMOVE: {
@@ -1827,7 +1900,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER:
         if (wp == kTimerApply) ApplyNow();
-        else if (wp == kTimerDevice) PollDevice();
+        else if (wp == kTimerDevice) { PollDevice(); RefreshDiag(); }
         else if (wp == kTimerSpectrum) {   // Mitschnitt nur, solange das Fenster mit Diagramm sichtbar ist; sonst Geraet freigeben
             const bool wantView = false;   // das Diagramm mit Spektrum gibt es nicht mehr; der Mitschnitt laeuft nur noch fuer die Auto-Lautstaerke
             const bool wantAuto = g.cfg.autoGain && g.cfg.enabled && !g.installDir.empty();
@@ -1965,6 +2038,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     }
     g.installDir = Detect();
     Layout();
+    RefreshDiag();
     SetTimer(g.hwnd, kTimerDevice, 2500, nullptr);
     SetTimer(g.hwnd, kTimerMixer, 1200, nullptr);
     SetTimer(g.hwnd, kTimerApps, 2000, nullptr);
