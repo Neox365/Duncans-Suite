@@ -5,6 +5,9 @@
 # (tools\PublishModule.ps1 lädt diese Datei bei jedem Programm-Release hoch).
 
 [DuncansEqualizer.exe]
+## 0.25.0 | 2026-12-06
+- Neu: Schalter „Kompressor“ mit den Stufen aus, sanft, normal und stark (Klick wechselt die Stufe). Er gleicht laute und leise Stellen an: Explosionen und Werbung werden leiser, Flüstern und Dialoge lauter, und ein Begrenzer hält die Spitzen unter einer festen Decke. Das ist ein echter Kompressor, den Duncan selbst geschrieben hat; er steckt im Programm, du musst nichts dazu herunterladen. Beim ersten Einschalten legt der Equalizer ihn in den Ordner VSTPlugins von Equalizer APO (dafür fragt Windows einmal nach Administratorrechten, wie bei der Raumklang-Datei). Er wirkt auf die beiden Hauptkanäle (links und rechts, auch im virtuellen Surround), steht am Ende der Klangkette und gilt pro Profil. Laute Stellen werden mit jeder Stufe leiser (bis etwa 8 dB), nie lauter als ohne Kompressor; leise Stellen kommen bis etwa 11 dB hoch. Mit dem Nachtmodus zusammen ergibt das eine ruhige Nachteinstellung.
+
 ## 0.24.0 | 2026-12-06
 - Neu: Schalter „Nachtmodus“ neben „Bass verstärken“ und „Sprache klarer“. Er senkt die Tiefen unter etwa 150 Hz um 6 dB (der Bass dringt sonst durch Wände), hebt die Sprache leicht an (2 dB bei etwa 2,8 kHz) und dämpft harte Höhen über 7 kHz um 3 dB (Knall, Zischen). Die Gesamtlautstärke wird dabei automatisch um 2 dB abgesenkt, damit nichts übersteuert. Das ist eine Klangkurve, kein Kompressor: laute und leise Stellen werden nicht angeglichen. Mit Strg+Alt+F12 schaltest du ihn auch bei geschlossenem Fenster an und aus (mit Meldung am Symbol; der Equalizer wird dabei bei Bedarf mit eingeschaltet). Der Schalter wird gespeichert und gehört zu jedem Profil.
 

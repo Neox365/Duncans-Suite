@@ -28,6 +28,7 @@ struct Settings {
     int  gains[kBands] = {};    // dB je Band
     bool bass = false;          // zusaetzlicher Bass-Schub
     bool voice = false;         // Sprache klarer
+    int  comp = 0;              // Kompressor (Plugin fuer Equalizer APO): 0 aus, 1 sanft, 2 normal, 3 stark; gleicht laute und leise Stellen an
     bool night = false;         // Nachtmodus: Tiefen und harte Hoehen runter, Sprache etwas hoch (leiser fuer Nachbarn, Dialoge verstaendlich)
     int  preamp = 0;            // Vorverstaerkung in dB (-12 ... +12), kommt zur automatischen Absenkung dazu
     bool hotkeys = true;        // globale Tastenkuerzel: Strg+Alt+F9 an/aus, F10 naechstes, F8 voriges Profil
@@ -73,7 +74,14 @@ int TotalPreampDb(const Settings& s);
 
 // Text der Konfigurationsdatei fuer Equalizer APO (ASCII, Zeilenende CRLF). irFile: absoluter Pfad der Impulsantwort, wie APO ihn lesen soll
 // (leer = keine Faltung; unsichere Pfade werden verworfen).
-std::string BuildConfig(const Settings& s, const std::string& irFile = std::string(), const std::string& stageFile = std::string(), const std::string& fxFile = std::string());
+std::string BuildConfig(const Settings& s, const std::string& irFile = std::string(), const std::string& stageFile = std::string(), const std::string& fxFile = std::string(), const std::string& compFile = std::string());
+// Kompressor: Plugin (DuncansComp.dll in VSTPlugins) und seine Einstellungsdatei (config\duncans-comp.ini)
+extern const wchar_t* const kCompDllName;
+extern const wchar_t* const kCompIniName;
+int ClampComp(int level);                        // 0 ... 3, sonst 0
+const wchar_t* CompName(int level);              // "aus", "sanft", "normal", "stark"
+std::string CompIniText(int level);              // Inhalt der Einstellungsdatei fuer die Stufe
+void SetCompDll(const void* data, size_t size);  // das eingebaute Plugin (aus den Programm-Ressourcen); ohne bleibt der Kompressor aus
 extern const wchar_t* const kStageFxName;     // "duncans-room-fx.wav": Raum/Buehnenbreite fuer den Surround (2 Kanaele, Mitte/Seite)
 extern const wchar_t* const kStageIrName;     // "duncans-room.wav": berechnete Raumklang-Impulsantwort im config-Ordner von Equalizer APO
 // Name des Mikrofons, wie er in die APO-Konfiguration kommt: der laengste Abschnitt aus einfachen ASCII-Zeichen (APO findet Geraete ueber einen Namensteil); leer = unbrauchbar

@@ -36,7 +36,7 @@ using std::min;
 #include "Spectrum.h"
 
 #ifndef APP_VERSION
-#define APP_VERSION L"0.24.0"   // normalerweise aus CMake
+#define APP_VERSION L"0.25.0"   // normalerweise aus CMake
 #endif
 
 #ifdef _MSC_VER
@@ -61,7 +61,7 @@ const UINT WM_SHOWMAIN = WM_APP + 3;            // zweiter Start: bestehendes Fe
 const UINT WM_NAME_DONE = WM_APP + 1;      // wParam = 1: Name uebernehmen, 0: abbrechen
 
 enum HitId {
-    H_NONE = -1, H_HERO = 1, H_BASS = 2, H_VOICE = 3, H_NIGHT = 8, H_DOWNLOAD = 4, H_RECHECK = 5, H_CONFIGURATOR = 6, H_ADMIN = 7,
+    H_NONE = -1, H_HERO = 1, H_BASS = 2, H_VOICE = 3, H_NIGHT = 8, H_COMP = 9, H_DOWNLOAD = 4, H_RECHECK = 5, H_CONFIGURATOR = 6, H_ADMIN = 7,
     H_AUTOSTART = 220, H_KEEP = 221,
     H_PRESET = 10,      // 10 .. 10 + Anzahl Voreinstellungen
     H_PROFILE = 200,    // 200 .. 205: Profil waehlen
@@ -93,7 +93,7 @@ struct App {
     std::wstring settingsPath;
     std::wstring installDir;                       // leer = Equalizer APO nicht gefunden
     bool needAdmin = false;                        // Schreiben im Ordner von Equalizer APO wurde verweigert
-    RECT hero{}, heroToggle{}, adminBar{}, adminBtn{}, presetRect[8]{}, panel{}, band[eq::kBands + 1]{}, btnReset{}, cardBass{}, cardVoice{}, cardNight{}, confBtn{},
+    RECT hero{}, heroToggle{}, adminBar{}, adminBtn{}, presetRect[8]{}, panel{}, band[eq::kBands + 1]{}, btnReset{}, cardBass{}, cardVoice{}, cardNight{}, cardComp{}, confBtn{},
          setup{}, dlBtn{}, recheckBtn{}, footer{};
     std::vector<eq::Profile> profiles;             // immer mindestens eines
     int active = 0;                                // aktives Profil (Regler, Schalter und Korrektur werden darin gespeichert)
@@ -170,7 +170,7 @@ void SyncActive() {                                 // aktuelle Regler/Schalter/
     eq::Profile& p = g.profiles[static_cast<size_t>(g.active)];
     for (int b = 0; b < eq::kBands; ++b) p.s.gains[b] = g.cfg.gains[b];
     p.s.preamp = g.cfg.preamp;
-    p.s.bass = g.cfg.bass; p.s.voice = g.cfg.voice; p.s.night = g.cfg.night; p.s.extra = g.cfg.extra;
+    p.s.bass = g.cfg.bass; p.s.voice = g.cfg.voice; p.s.night = g.cfg.night; p.s.comp = g.cfg.comp; p.s.extra = g.cfg.extra;
     p.s.balance = g.cfg.balance; p.s.mono = g.cfg.mono; p.s.delay = g.cfg.delay; p.s.irPath = g.cfg.irPath; p.s.stage = g.cfg.stage;
 }
 
@@ -178,7 +178,7 @@ void LoadActive() {                                 // Einstellungen des aktiven
     const eq::Profile& p = g.profiles[static_cast<size_t>(g.active)];
     for (int b = 0; b < eq::kBands; ++b) g.cfg.gains[b] = p.s.gains[b];
     g.cfg.preamp = p.s.preamp;
-    g.cfg.bass = p.s.bass; g.cfg.voice = p.s.voice; g.cfg.night = p.s.night; g.cfg.extra = p.s.extra;
+    g.cfg.bass = p.s.bass; g.cfg.voice = p.s.voice; g.cfg.night = p.s.night; g.cfg.comp = p.s.comp; g.cfg.extra = p.s.extra;
     g.cfg.balance = p.s.balance; g.cfg.mono = p.s.mono; g.cfg.delay = p.s.delay; g.cfg.irPath = p.s.irPath; g.cfg.stage = p.s.stage;
 }
 
@@ -883,6 +883,8 @@ void Layout() {
     g.cardVoice = { m + third + S(12), y, m + 2 * third + S(12), y + S(58) };
     g.cardNight = { m + 2 * third + 2 * S(12), y, R - m, y + S(58) };
     y = g.cardBass.bottom + S(14);
+    g.cardComp = { m, y, R - m, y + S(58) };
+    y = g.cardComp.bottom + S(14);
 
     // Profile: Titelzeile, Reihe mit Profil-Schaltflaechen, Reihe mit drei Knoepfen
     g.profCard = { m, y, R - m, y + S(120) };
@@ -1360,6 +1362,7 @@ void Paint(HDC dc, const RECT& cr) {
         DrawSwitchCard(dc, g.cardBass, L"Bass verstärken", L"Mehr Druck in den Tiefen", g.cfg.bass, g.hover == H_BASS);
         DrawSwitchCard(dc, g.cardVoice, L"Sprache klarer", L"Stimmen deutlicher", g.cfg.voice, g.hover == H_VOICE);
         DrawSwitchCard(dc, g.cardNight, L"Nachtmodus", L"Leiser für Nachbarn", g.cfg.night, g.hover == H_NIGHT);
+        DrawSwitchCard(dc, g.cardComp, L"Kompressor", (std::wstring(L"Gleicht laute und leise Stellen an (Filme, Nachtruhe). Stufe: ") + eq::CompName(g.cfg.comp) + L" – Klick wechselt").c_str(), g.cfg.comp > 0, g.hover == H_COMP);
 
         // Profile
         FillRound(dc, g.profCard, S(16), kCard, kBorder);
@@ -1588,6 +1591,7 @@ int HitTest(POINT p) {
     if (PtInRect(&g.cardBass, p)) return H_BASS;
     if (PtInRect(&g.cardVoice, p)) return H_VOICE;
     if (PtInRect(&g.cardNight, p)) return H_NIGHT;
+    if (PtInRect(&g.cardComp, p)) return H_COMP;
     if (PtInRect(&g.confBtn, p)) return H_CONFIGURATOR;
     if (PtInRect(&g.btnAuto, p)) return H_AUTOSTART;
     if (PtInRect(&g.btnKeep, p)) return H_KEEP;
@@ -1676,6 +1680,7 @@ void Activate(int id) {
     else if (id == H_BASS) { g.cfg.bass = !g.cfg.bass; Changed(); }
     else if (id == H_VOICE) { g.cfg.voice = !g.cfg.voice; Changed(); }
     else if (id == H_NIGHT) { g.cfg.night = !g.cfg.night; Changed(); }
+    else if (id == H_COMP) { g.cfg.comp = (eq::ClampComp(g.cfg.comp) + 1) % 4; Changed(); }
     else if (id == H_RESET) { for (int b = 0; b < eq::kBands; ++b) g.cfg.gains[b] = 0; g.cfg.preamp = 0; Changed(); SetStatus(L"Alle Regler auf 0 gesetzt", kTextDim); }
     else if (id >= H_PRESET && id < H_PRESET + eq::PresetCount()) {
         for (int b = 0; b < eq::kBands; ++b) g.cfg.gains[b] = eq::PresetAt(id - H_PRESET).gains[b];
@@ -1886,6 +1891,9 @@ int RunApplyMode(const std::wstring& path) {
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     darkmenus::Enable();
+    if (HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(1001), RT_RCDATA)) {     // eingebauter Kompressor (DuncansComp.dll)
+        if (HGLOBAL h = LoadResource(nullptr, res)) eq::SetCompDll(LockResource(h), SizeofResource(nullptr, res));
+    }
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv && argc >= 3 && std::wstring(argv[1]) == L"--apply") {
