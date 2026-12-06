@@ -178,4 +178,93 @@ private:
     Biquad in_[2], o1_[2], o2_[2];
 };
 
+// Rauschfilter (Noise-Gate, mit weichem Absenken statt Abschneiden): Liegt der Pegel unter der Schwelle (Luefter, Tastatur, Raumrauschen), wird um
+// "range" dB abgesenkt. Schnell wieder auf (2 ms), langsam zu (100 ms, nach 80 ms Haltezeit), mit 3 dB Hysterese gegen Flattern. Beide Kanaele gekoppelt.
+class Gate {
+public:
+    void SetSampleRate(double sr) { fs_ = std::max(8000.0, sr); Update(); }
+    void SetParams(double thresholdDb, double rangeDb) { thr_ = std::clamp(thresholdDb, -90.0, -20.0); range_ = std::clamp(rangeDb, 0.0, 60.0); Update(); }
+    bool Active() const { return thr_ > -89.5 && range_ > 0.1; }
+    void Reset() { env_ = 0.0; gainDb_ = 0.0; open_ = true; hold_ = 0; }
+
+    void Process(float* l, float* r, int n)
+    {
+        if (!Active()) return;
+        const bool two = r && r != l;
+        for (int i = 0; i < n; ++i) {
+            const double lvl = std::max(std::fabs(static_cast<double>(l[i])), two ? std::fabs(static_cast<double>(r[i])) : 0.0);
+            env_ = lvl > env_ ? lvl : env_ * decay_;
+            const double db = 20.0 * std::log10(std::max(env_, 1e-9));
+            if (db > thr_) { open_ = true; hold_ = holdN_; }
+            else if (hold_ > 0) --hold_;
+            else if (db < thr_ - 3.0) open_ = false;
+            const double target = open_ ? 0.0 : -range_;
+            const double coef = target > gainDb_ ? atk_ : rel_;
+            gainDb_ = coef * gainDb_ + (1.0 - coef) * target;
+            const double g = std::pow(10.0, gainDb_ / 20.0);
+            l[i] = static_cast<float>(l[i] * g);
+            if (two) r[i] = static_cast<float>(r[i] * g);
+        }
+    }
+
+private:
+    void Update()
+    {
+        atk_ = std::exp(-1.0 / (0.002 * fs_));
+        rel_ = std::exp(-1.0 / (0.100 * fs_));
+        decay_ = std::exp(-1.0 / (0.010 * fs_));
+        holdN_ = static_cast<int>(0.080 * fs_);
+    }
+    double fs_ = 48000.0, thr_ = -90.0, range_ = 0.0, atk_ = 0.0, rel_ = 0.0, decay_ = 0.0, env_ = 0.0, gainDb_ = 0.0;
+    bool open_ = true;
+    int hold_ = 0, holdN_ = 0;
+};
+
+// De-Esser: Zischlaute (S, T bei etwa 5 bis 9 kHz) werden nur dann abgesenkt, wenn sie zu laut sind. Dafuer wird das Signal mit einer Linkwitz-Riley-Weiche
+// (4. Ordnung, 5,5 kHz) in Tief- und Hochband geteilt; beide Baender sind phasengleich, ihre Summe ist ueberall gleich laut. Nur das Hochband wird geregelt:
+// out = tief + hoch * g. Die Stimme darunter bleibt unberuehrt. amount 0 = aus, 1 = stark (bis 10 dB im Hochband).
+class DeEsser {
+public:
+    void SetSampleRate(double sr) { fs_ = std::max(8000.0, sr); Update(); }
+    void SetAmount(double a) { amount_ = std::clamp(a, 0.0, 1.0); }
+    void Reset() { for (auto& c : ch_) for (Biquad& b : c.f) b.Reset(); env_ = 0.0; }
+
+    void Process(float* l, float* r, int n)
+    {
+        if (amount_ <= 0.0) return;
+        const bool two = r && r != l;
+        const double ratio = 1.0 + 5.0 * amount_;
+        for (int i = 0; i < n; ++i) {
+            double lo[2] = { 0, 0 }, hi[2] = { 0, 0 };
+            Split(0, l[i], lo[0], hi[0]);
+            if (two) Split(1, r[i], lo[1], hi[1]);
+            const double det = std::max(std::fabs(hi[0]), std::fabs(hi[1]));
+            env_ = (det > env_ ? atk_ : rel_) * env_ + (1.0 - (det > env_ ? atk_ : rel_)) * det;
+            const double db = 20.0 * std::log10(std::max(env_, 1e-9));
+            const double over = db - kThresholdDb;
+            const double red = over > 0.0 ? std::min(over * (1.0 - 1.0 / ratio), 10.0) : 0.0;
+            const double g = std::pow(10.0, -red / 20.0);
+            l[i] = static_cast<float>(lo[0] + hi[0] * g);
+            if (two) r[i] = static_cast<float>(lo[1] + hi[1] * g);
+        }
+    }
+
+private:
+    static constexpr double kThresholdDb = -36.0;      // Pegel des Hochbands, ab dem geregelt wird
+    struct Chan { Biquad f[4]; };                      // zweimal Tiefpass, zweimal Hochpass (Butterworth 2. Ordnung) = Linkwitz-Riley 4. Ordnung
+    void Split(int c, double x, double& lo, double& hi)
+    {
+        lo = ch_[c].f[1].Tick(ch_[c].f[0].Tick(x));
+        hi = ch_[c].f[3].Tick(ch_[c].f[2].Tick(x));
+    }
+    void Update()
+    {
+        for (auto& c : ch_) { c.f[0].Lowpass(fs_, 5500.0); c.f[1].Lowpass(fs_, 5500.0); c.f[2].Highpass(fs_, 5500.0); c.f[3].Highpass(fs_, 5500.0); }
+        atk_ = std::exp(-1.0 / (0.001 * fs_));
+        rel_ = std::exp(-1.0 / (0.040 * fs_));
+    }
+    double fs_ = 48000.0, amount_ = 0.0, atk_ = 0.0, rel_ = 0.0, env_ = 0.0;
+    Chan ch_[2];
+};
+
 }  // namespace compdsp

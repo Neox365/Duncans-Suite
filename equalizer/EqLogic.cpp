@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cwctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -196,6 +197,8 @@ int TotalPreampDb(const Settings& s)
 const wchar_t* const kIrCopyName = L"duncans-ir.wav";
 const wchar_t* const kCompDllName = L"DuncansComp.dll";
 const wchar_t* const kCompIniName = L"duncans-comp.ini";
+const wchar_t* const kMicDllName = L"DuncansMic.dll";
+const wchar_t* const kMicIniName = L"duncans-mic.ini";
 static std::string g_compDll;
 void SetCompDll(const void* data, size_t size) { g_compDll.assign(static_cast<const char*>(data), data ? size : 0); }
 int ClampComp(int level) { return level < 0 || level > 3 ? 0 : level; }
@@ -203,6 +206,16 @@ const wchar_t* CompName(int level)
 {
     static const wchar_t* const n[4] = { L"aus", L"sanft", L"normal", L"stark" };
     return n[ClampComp(level)];
+}
+std::string MicIniText(int level)
+{
+    // Kompressor: Schwelle, Verhaeltnis, Attack, Release, Ausgleich, Decke; Rauschfilter: Schwelle (dB), Absenkung (dB); De-Esser: Menge
+    static const double v[4][9] = { { -24, 1, 10, 250, 0, 0, -90, 0, 0 }, { -24, 2.0, 8, 150, 2, -1, -55, 12, 0.3 }, { -26, 3.0, 5, 120, 4, -1, -50, 20, 0.5 }, { -30, 4.0, 4, 100, 7, -1, -45, 30, 0.8 } };
+    const int l = ClampLevel(level);
+    const double* p = v[l];
+    char b[400];
+    snprintf(b, sizeof b, "threshold=%g\r\nratio=%g\r\nattack=%g\r\nrelease=%g\r\nmakeup=%g\r\nceiling=%g\r\nbypass=%d\r\nharm=0\r\nair=0\r\ngate=%g\r\ngaterange=%g\r\ndeess=%g\r\n", p[0], p[1], p[2], p[3], p[4], p[5], l <= 0 ? 1 : 0, p[6], p[7], p[8]);
+    return b;
 }
 int ClampLevel(int level) { return level < 0 || level > 3 ? 0 : level; }
 int ClampHarm(int level) { return level < 0 || level > 3 ? 0 : level; }
@@ -323,11 +336,12 @@ static void ParseStage(const std::string& val, StageSettings& out)
     ClampStage(out);
 }
 
-std::string BuildConfig(const Settings& s, const std::string& irFile, const std::string& stageFile, const std::string& fxFile, const std::string& compFile)
+std::string BuildConfig(const Settings& s, const std::string& irFile, const std::string& stageFile, const std::string& fxFile, const std::string& compFile, const std::string& micFile)
 {
     std::string t = BuildMain(s, irFile, stageFile, fxFile, compFile);
     const std::string key = MicDeviceKey(s.micDevice);
-    if (s.micMode >= 1 && s.micMode <= 3 && !key.empty())          // eigener Abschnitt nur fuer das Mikrofon; "Device: all" beendet ihn
+    const bool micPlugin = ClampLevel(s.micFx) > 0 && !micFile.empty() && IsSafeConfigPath(micFile);
+    if (((s.micMode >= 1 && s.micMode <= 3) || micPlugin) && !key.empty())          // eigener Abschnitt nur fuer das Mikrofon; "Device: all" beendet ihn
     {
         t += "Device: " + key + "\r\n";
         if (s.micMode & 2) t += "Filter: ON HP Fc 90 Hz\r\n";
@@ -336,6 +350,8 @@ std::string BuildConfig(const Settings& s, const std::string& irFile, const std:
             t += "Filter: ON PK Fc 250 Hz Gain -2 dB Q 1.0\r\n";
             t += "Filter: ON PK Fc 3500 Hz Gain 3 dB Q 1.0\r\n";
         }
+        if (micPlugin)
+            t += "VSTPlugin: Library \"" + micFile + "\"\r\n";               // Rauschfilter, Kompressor und De-Esser (Kopie des Plugins mit eigener Einstellungsdatei)
         t += "Device: all\r\n";
     }
     return t;
@@ -542,7 +558,7 @@ std::wstring SettingsPath()
 bool SaveSettings(const Settings& s, const std::wstring& path)
 {
     std::string t = std::string("enabled=") + (s.enabled ? "1" : "0") + "\r\nkeeprunning=" + (s.keepRunning ? "1" : "0") + "\r\nhotkeys=" + (s.hotkeys ? "1" : "0") + "\r\nspectrum=" + (s.spectrum ? "1" : "0") + "\r\nautogain=" + (s.autoGain ? "1" : "0") + "\r\nbass=" + (s.bass ? "1" : "0") +
-                    "\r\nvoice=" + (s.voice ? "1" : "0") + "\r\nnight=" + (s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(s.comp)) + "\r\nharm=" + Num(ClampHarm(s.harm)) + "\r\nair=" + Num(ClampLevel(s.air)) + "\r\nloud=" + Num(ClampLevel(s.loud)) + "\r\ndialog=" + Num(ClampLevel(s.dialog)) + "\r\nwidth=" + Num(ClampLevel(s.width)) + "\r\nsubsonic=" + (s.subsonic ? "1" : "0") + "\r\ncross=" + Num(ClampCross(s.cross)) + "\r\nbalance=" + Num(std::clamp(s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(s.delay, -kMaxDelay, kMaxDelay)) + "\r\nmic=" + Num(s.micMode) + "\r\nmicdevice=" + ToUtf8(s.micDevice) + "\r\nir=" + ToUtf8(s.irPath) + "\r\nstage=" + StageText(s.stage) + "\r\ngains=";
+                    "\r\nvoice=" + (s.voice ? "1" : "0") + "\r\nnight=" + (s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(s.comp)) + "\r\nharm=" + Num(ClampHarm(s.harm)) + "\r\nair=" + Num(ClampLevel(s.air)) + "\r\nloud=" + Num(ClampLevel(s.loud)) + "\r\ndialog=" + Num(ClampLevel(s.dialog)) + "\r\nwidth=" + Num(ClampLevel(s.width)) + "\r\nsubsonic=" + (s.subsonic ? "1" : "0") + "\r\ncross=" + Num(ClampCross(s.cross)) + "\r\nbalance=" + Num(std::clamp(s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(s.delay, -kMaxDelay, kMaxDelay)) + "\r\nmicfx=" + Num(ClampLevel(s.micFx)) + "\r\nmic=" + Num(s.micMode) + "\r\nmicdevice=" + ToUtf8(s.micDevice) + "\r\nir=" + ToUtf8(s.irPath) + "\r\nstage=" + StageText(s.stage) + "\r\ngains=";
     for (int b = 0; b < kBands; ++b)
         t += (b ? "," : "") + Num(ClampGain(s.gains[b]));
     t += "\r\n";
@@ -587,6 +603,7 @@ bool LoadSettings(Settings& s, const std::wstring& path)
         else if (key == "mono") s.mono = val == "1";
         else if (key == "delay") s.delay = std::clamp(std::atoi(val.c_str()), -kMaxDelay, kMaxDelay);
         else if (key == "mic") s.micMode = std::clamp(std::atoi(val.c_str()), 0, 3);
+        else if (key == "micfx") s.micFx = ClampLevel(std::atoi(val.c_str()));
         else if (key == "micdevice") s.micDevice = ToWide(val);
         else if (key == "ir") s.irPath = ToWide(val);
         else if (key == "stage") ParseStage(val, s.stage);
@@ -744,8 +761,40 @@ ApplyResult ApplyToDir(const std::wstring& installDir, const Settings& s)
             compAbs = ToUtf8(dll);
     }
 
+    // 0e. Mikrofon-Veredelung: eine Kopie des Plugins unter eigenem Namen (liest duncans-mic.ini) und die Stufe als Einstellungsdatei
+    std::string micAbs;
+    if (ClampLevel(s.micFx) > 0 && !MicDeviceKey(s.micDevice).empty() && !g_compDll.empty())
+    {
+        const std::wstring vstDir = installDir + L"\\VSTPlugins";
+        CreateDirectoryW(vstDir.c_str(), nullptr);
+        const std::wstring dll = vstDir + L"\\" + kMicDllName;
+        std::string have;
+        if (!ReadFileBytes(dll, have) || have != g_compDll)
+        {
+            const DWORD e = WriteFileBytes(dll, g_compDll);
+            if (e == ERROR_ACCESS_DENIED)
+                return ApplyResult::AccessDenied;
+            if (e && e != ERROR_SHARING_VIOLATION)
+                return ApplyResult::Failed;
+        }
+        const std::string ini = MicIniText(s.micFx);
+        std::string haveIni;
+        if (!ReadFileBytes(cfgDir + L"\\" + kMicIniName, haveIni) || haveIni != ini)
+        {
+            const DWORD e = WriteFileBytes(cfgDir + L"\\" + kMicIniName, ini);
+            if (e)
+                return e == ERROR_ACCESS_DENIED ? ApplyResult::AccessDenied : ApplyResult::Failed;
+        }
+        bool ascii = true;
+        for (wchar_t c : dll)
+            if (c > 126 || c < 32)
+                ascii = false;
+        if (ascii)
+            micAbs = ToUtf8(dll);
+    }
+
     // 1. unsere Datei
-    DWORD err = WriteFileBytes(cfgDir + L"\\" + kConfigFile, BuildConfig(s, irAbs, stageAbs, fxAbs, compAbs));
+    DWORD err = WriteFileBytes(cfgDir + L"\\" + kConfigFile, BuildConfig(s, irAbs, stageAbs, fxAbs, compAbs, micAbs));
     if (err == ERROR_ACCESS_DENIED || err == ERROR_SHARING_VIOLATION)
         return err == ERROR_ACCESS_DENIED ? ApplyResult::AccessDenied : ApplyResult::Failed;
     if (err)
@@ -1156,6 +1205,97 @@ std::wstring DefaultOutputName()
     if (SUCCEEDED(init))
         CoUninitialize();
     return name;
+}
+
+ApoState ClassifyApo(const std::vector<std::wstring>& fxValues, int disableSysFx)
+{
+    static const std::wstring clsid = L"{EACD2258-FCAC-4FF4-B36D-419E924A6D79}";      // Equalizer APO
+    bool has = false;
+    for (const std::wstring& v : fxValues)
+    {
+        std::wstring u = v;
+        for (wchar_t& c : u) c = static_cast<wchar_t>(std::towupper(c));
+        if (u.find(clsid) != std::wstring::npos)
+            has = true;
+    }
+    if (!has)
+        return ApoState::NotInstalled;
+    return disableSysFx == 1 ? ApoState::EnhancementsOff : ApoState::Active;
+}
+
+std::wstring EndpointGuid(const std::wstring& id)
+{
+    const size_t dot = id.rfind(L'.');
+    if (dot == std::wstring::npos)
+        return std::wstring();
+    const std::wstring g = id.substr(dot + 1);
+    return g.size() == 38 && g.front() == L'{' && g.back() == L'}' ? g : std::wstring();
+}
+
+DeviceDiag DiagnoseDefaultDevice()
+{
+    DeviceDiag d;
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IMMDeviceEnumerator* en = nullptr;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(&en))) && en)
+    {
+        IMMDevice* dev = nullptr;
+        if (SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eMultimedia, &dev)) && dev)
+        {
+            LPWSTR id = nullptr;
+            if (SUCCEEDED(dev->GetId(&id)) && id)
+            {
+                d.id = id;
+                CoTaskMemFree(id);
+            }
+            IPropertyStore* store = nullptr;
+            if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &store)) && store)
+            {
+                PROPVARIANT v;
+                PropVariantInit(&v);
+                if (SUCCEEDED(store->GetValue(PKEY_Device_FriendlyName, &v)) && v.vt == VT_LPWSTR && v.pwszVal)
+                    d.name = v.pwszVal;
+                PropVariantClear(&v);
+                store->Release();
+            }
+            dev->Release();
+        }
+        en->Release();
+    }
+    if (SUCCEEDED(init))
+        CoUninitialize();
+    const std::wstring guid = EndpointGuid(d.id);
+    if (guid.empty())
+        return d;
+    const std::wstring base = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render\\" + guid;
+    HKEY k = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, (base + L"\\FxProperties").c_str(), 0, KEY_READ | KEY_WOW64_64KEY, &k) != ERROR_SUCCESS)
+        return d;                                                       // Geraet nicht lesbar: unbekannt
+    std::vector<std::wstring> values;
+    for (DWORD i = 0; i < 200; ++i)
+    {
+        wchar_t name[256];
+        BYTE data[1024];
+        DWORD nl = 256, dl = sizeof(data), type = 0;
+        const LONG r = RegEnumValueW(k, i, name, &nl, nullptr, &type, data, &dl);
+        if (r == ERROR_NO_MORE_ITEMS)
+            break;
+        if (r == ERROR_SUCCESS && type == REG_SZ && dl >= 2)
+            values.push_back(std::wstring(reinterpret_cast<wchar_t*>(data), dl / 2));
+    }
+    RegCloseKey(k);
+    int disable = -1;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, (base + L"\\Properties").c_str(), 0, KEY_READ | KEY_WOW64_64KEY, &k) == ERROR_SUCCESS)
+    {
+        DWORD v = 0, sz = sizeof(v), type = 0;
+        if (RegQueryValueExW(k, L"{e4870e26-3cc5-4cd2-ba46-ca0a9a70ed04},5", nullptr, &type, reinterpret_cast<BYTE*>(&v), &sz) == ERROR_SUCCESS && type == REG_DWORD)
+            disable = static_cast<int>(v);
+        else
+            disable = 0;
+        RegCloseKey(k);
+    }
+    d.state = ClassifyApo(values, disable);
+    return d;
 }
 
 bool GetAutostart(const wchar_t* valueName)

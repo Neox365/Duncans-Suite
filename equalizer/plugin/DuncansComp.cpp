@@ -1,4 +1,4 @@
-// Duncan's Equalizer - Kompressor, Bass-Fuelle und Hoehen-Glanz als VST2-Plugin fuer Equalizer APO (laeuft im Windows-Audiodienst, wird von APO geladen).
+// Duncan's Equalizer - Kompressor, Bass-Fuelle, Hoehen-Glanz, Rauschfilter und De-Esser als VST2-Plugin fuer Equalizer APO (laeuft im Windows-Audiodienst, wird von APO geladen).
 // Die VST2-Schnittstelle ist hier selbst nachgebaut (reine Binaerschnittstelle), das Steinberg-SDK wird nicht gebraucht.
 // Einstellungen: aus der Datei duncans-comp.ini im Ordner config von Equalizer APO (alle 0,5 s geprueft, ein Hintergrund-Thread liest sie);
 // ohne Datei gelten die Vorgaben, und die Regler (Parameter 0..6, Wert 0..1) lassen sich auch von einem Host setzen.
@@ -41,16 +41,18 @@ struct AEffect {
 };
 
 constexpr int32_t kMagic = 0x56737450;   // 'VstP'
-constexpr int kParams = 9;
+constexpr int kParams = 12;
 // Regler: Wert 0..1 <-> Bereich
 struct ParamDef { const char* name; const char* label; double lo, hi; };
 const ParamDef kDefs[kParams] = {
     { "Thresh", "dB", -60.0, 0.0 }, { "Ratio", ":1", 1.0, 20.0 }, { "Attack", "ms", 0.5, 200.0 }, { "Release", "ms", 10.0, 2000.0 },
-    { "Makeup", "dB", 0.0, 24.0 }, { "Ceiling", "dB", -12.0, 0.0 }, { "Knee", "dB", 0.0, 24.0 }, { "Bass", "", 0.0, 1.0 }, { "Air", "", 0.0, 1.0 },
+    { "Makeup", "dB", 0.0, 24.0 }, { "Ceiling", "dB", -12.0, 0.0 }, { "Knee", "dB", 0.0, 24.0 }, { "Bass", "", 0.0, 1.0 }, { "Air", "", 0.0, 1.0 }, { "Gate", "dB", -90.0, -20.0 }, { "GateRng", "dB", 0.0, 60.0 }, { "DeEss", "", 0.0, 1.0 },
 };
 
 struct Plugin {
     compdsp::Compressor comp;
+    compdsp::Gate gate;                        // Rauschfilter (Parameter 9 und 10, ini-Schluessel gate und gaterange): fuer das Mikrofon
+    compdsp::DeEsser deess;                    // De-Esser (Parameter 11, ini-Schluessel deess): fuer das Mikrofon
     compdsp::AirExciter air;                   // Hoehen-Glanz (Parameter 8, ini-Schluessel air)
     compdsp::BassEnhancer bass;                // Bass-Fuelle (Parameter 7, ini-Schluessel harm)
     std::atomic<double> v[kParams];            // Parameterwerte im echten Bereich
@@ -69,7 +71,7 @@ double* Defaults()
 {
     static double d[kParams];
     const compdsp::Params p;
-    d[0] = p.thresholdDb; d[1] = p.ratio; d[2] = p.attackMs; d[3] = p.releaseMs; d[4] = p.makeupDb; d[5] = p.ceilingDb; d[6] = p.kneeDb; d[7] = 0.0; d[8] = 0.0;
+    d[0] = p.thresholdDb; d[1] = p.ratio; d[2] = p.attackMs; d[3] = p.releaseMs; d[4] = p.makeupDb; d[5] = p.ceilingDb; d[6] = p.kneeDb; d[7] = 0.0; d[8] = 0.0; d[9] = -90.0; d[10] = 0.0; d[11] = 0.0;
     return d;
 }
 
@@ -105,6 +107,9 @@ void ReadIni(Plugin* pl)
         else if (!std::strcmp(k, "knee")) pl->v[6] = val;
         else if (!std::strcmp(k, "harm")) pl->v[7] = val;
         else if (!std::strcmp(k, "air")) pl->v[8] = val;
+        else if (!std::strcmp(k, "gate")) pl->v[9] = val;
+        else if (!std::strcmp(k, "gaterange")) pl->v[10] = val;
+        else if (!std::strcmp(k, "deess")) pl->v[11] = val;
         else if (!std::strcmp(k, "bypass")) pl->bypass = val != 0.0;
     }
     std::fclose(f);
@@ -127,11 +132,12 @@ void FindIni(Plugin* pl)
     if (!GetModuleFileNameW(self, path, MAX_PATH)) return;
     wchar_t* s = wcsrchr(path, L'\\');
     if (!s) return;
+    const bool mic = _wcsicmp(s + 1, L"DuncansMic.dll") == 0;     // die Kopie fuer das Mikrofon liest ihre eigene Einstellungsdatei
     *s = 0;                                          // ...\VSTPlugins
     s = wcsrchr(path, L'\\');
     if (!s) return;
     *s = 0;                                          // ...\EqualizerAPO
-    if (wcslen(path) + 30 < MAX_PATH) { wcscpy(pl->ini, path); wcscat(pl->ini, L"\\config\\duncans-comp.ini"); }
+    if (wcslen(path) + 30 < MAX_PATH) { wcscpy(pl->ini, path); wcscat(pl->ini, mic ? L"\\config\\duncans-mic.ini" : L"\\config\\duncans-comp.ini"); }
 }
 
 Plugin* P(AEffect* e) { return static_cast<Plugin*>(e->object); }
@@ -139,7 +145,7 @@ Plugin* P(AEffect* e) { return static_cast<Plugin*>(e->object); }
 void Sync(Plugin* pl)
 {
     const unsigned s = pl->serial.load();
-    if (s != pl->seen) { pl->seen = s; pl->comp.SetParams(Current(pl)); pl->bass.SetAmount(pl->v[7]); pl->air.SetAmount(pl->v[8]); }
+    if (s != pl->seen) { pl->seen = s; pl->comp.SetParams(Current(pl)); pl->bass.SetAmount(pl->v[7]); pl->air.SetAmount(pl->v[8]); pl->gate.SetParams(pl->v[9], pl->v[10]); pl->deess.SetAmount(pl->v[11]); }
 }
 
 void ProcessReplacing(AEffect* e, float** in, float** out, int32_t n)
@@ -149,6 +155,8 @@ void ProcessReplacing(AEffect* e, float** in, float** out, int32_t n)
     const int ch = e->numOutputs;
     for (int c = 0; c < ch; ++c)
         if (out[c] != in[c]) std::memcpy(out[c], in[c], static_cast<size_t>(n) * sizeof(float));
+    pl->gate.Process(out[0], ch > 1 ? out[1] : nullptr, n);                 // Mikrofon: erst Rauschfilter und De-Esser
+    pl->deess.Process(out[0], ch > 1 ? out[1] : nullptr, n);
     pl->bass.Process(out[0], ch > 1 ? out[1] : nullptr, n);
     pl->air.Process(out[0], ch > 1 ? out[1] : nullptr, n);                 // erst die Bass-Fuelle (Menge 0 = nichts), dann der Kompressor mit Begrenzer
     if (!pl->bypass) pl->comp.Process(out[0], ch > 1 ? out[1] : nullptr, n);
@@ -201,8 +209,8 @@ intptr_t Dispatch(AEffect* e, int32_t op, int32_t index, intptr_t value, void* p
     case 6: if (index >= 0 && index < kParams) PutStr(ptr, kDefs[index].label, 8); return 0;
     case 7: if (index >= 0 && index < kParams) { char b[24]; std::snprintf(b, sizeof b, "%.1f", pl->v[index].load()); PutStr(ptr, b, 8); } return 0;
     case 8: if (index >= 0 && index < kParams) PutStr(ptr, kDefs[index].name, 8); return 0;
-    case 10: pl->sr = opt; pl->comp.SetSampleRate(opt); pl->comp.Reset(); pl->bass.SetSampleRate(opt); pl->bass.Reset(); pl->air.SetSampleRate(opt); pl->air.Reset(); pl->seen = ~0u; return 0;
-    case 12: if (value) { pl->comp.Reset(); pl->bass.Reset(); pl->air.Reset(); pl->seen = ~0u; } return 0;      // Ein/Aus
+    case 10: pl->sr = opt; pl->comp.SetSampleRate(opt); pl->comp.Reset(); pl->bass.SetSampleRate(opt); pl->bass.Reset(); pl->air.SetSampleRate(opt); pl->air.Reset(); pl->gate.SetSampleRate(opt); pl->gate.Reset(); pl->deess.SetSampleRate(opt); pl->deess.Reset(); pl->seen = ~0u; return 0;
+    case 12: if (value) { pl->comp.Reset(); pl->bass.Reset(); pl->air.Reset(); pl->gate.Reset(); pl->deess.Reset(); pl->seen = ~0u; } return 0;      // Ein/Aus
     case 26: return 1;                                        // Parameter automatisierbar
     case 35: return 1;                                        // Kategorie: Effekt
     case 45: PutStr(ptr, "Duncans Klangwerkzeuge", 32); return 1;
@@ -227,6 +235,8 @@ extern "C" __declspec(dllexport) AEffect* VSTPluginMain(HostCallback)
     pl->comp.SetSampleRate(48000.0);
     pl->bass.SetSampleRate(48000.0);
     pl->air.SetSampleRate(48000.0);
+    pl->gate.SetSampleRate(48000.0);
+    pl->deess.SetSampleRate(48000.0);
     pl->comp.SetParams(Current(pl));
     pl->seen = pl->serial.load();
     e->magic = kMagic;
@@ -240,7 +250,7 @@ extern "C" __declspec(dllexport) AEffect* VSTPluginMain(HostCallback)
     e->numOutputs = 2;
     e->flags = 1 << 4;                    // effFlagsCanReplacing
     e->uniqueID = 0x44434F4D;             // 'DCOM'
-    e->version = 1002;
+    e->version = 1003;
     e->object = pl;
     e->processReplacing = ProcessReplacing;
     return e;

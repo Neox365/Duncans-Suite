@@ -167,6 +167,34 @@ int main()
             CHECK(autoeq::ParametricUrlPath(list[0]) == L"/jaakkopasanen/AutoEq/master/results/oratory1990/over-ear/Sennheiser%20HD%20650/Sennheiser%20HD%20650%20ParametricEQ.txt");
             CHECK(autoeq::IsSafePath("a/b%20c") && !autoeq::IsSafePath("../a/b") && !autoeq::IsSafePath("a") && !autoeq::IsSafePath("/a/b") && !autoeq::IsSafePath("a//b") && !autoeq::IsSafePath("a/b c") && !autoeq::IsSafePath("a/b#"));
         }
+        {   // Diagnose: Equalizer APO auf dem Standardgeraet?
+            const std::vector<std::wstring> apo = { L"{C9453E73-8C5C-4463-9984-AF8BAB2F5447}", L"{eacd2258-fcac-4ff4-b36d-419e924a6d79}" };
+            const std::vector<std::wstring> none = { L"Microsoft Audio Home Theater Effects", L"{5860E1C5-F95C-4a7a-8EC8-8AEF24F379A1}" };
+            CHECK(ClassifyApo(apo, 0) == ApoState::Active && ClassifyApo(apo, -1) == ApoState::Active);              // Gross/Klein egal, "unbekannt" zaehlt als an
+            CHECK(ClassifyApo(apo, 1) == ApoState::EnhancementsOff);
+            CHECK(ClassifyApo(none, 0) == ApoState::NotInstalled && ClassifyApo({}, 0) == ApoState::NotInstalled && ClassifyApo(none, 1) == ApoState::NotInstalled);
+            CHECK(EndpointGuid(L"{0.0.0.00000000}.{643bec96-c3a3-428c-bcda-766fd6aae62d}") == L"{643bec96-c3a3-428c-bcda-766fd6aae62d}");
+            CHECK(EndpointGuid(L"").empty() && EndpointGuid(L"kein-punkt").empty() && EndpointGuid(L"a.b").empty() && EndpointGuid(L"x.{zu-kurz}").empty());
+        }
+        {   // Mikrofon-Veredelung: Plugin-Zeile im Mikrofon-Abschnitt, eigene Ini, Speichern
+            Settings m; m.enabled = true; m.micFx = 2; m.micDevice = L"Mikrofon (HyperX QuadCast)";
+            const std::string mic = "C:\\Program Files\\EqualizerAPO\\VSTPlugins\\DuncansMic.dll";
+            const std::string mt = BuildConfig(m, "", "", "", "", mic);
+            const std::string libLine = "VSTPlugin: Library \"" + mic + "\"";
+            const size_t dv = mt.find("Device: "), pl = mt.find(libLine), da = mt.find("Device: all");
+            CHECK(dv != std::string::npos && pl != std::string::npos && da != std::string::npos && dv < pl && pl < da);      // Plugin steht zwischen Device-Zeile und Device: all
+            CHECK(BuildConfig(m).find("VSTPlugin") == std::string::npos);                                                        // ohne Plugin-Pfad nichts
+            m.micFx = 0; CHECK(BuildConfig(m, "", "", "", "", mic).find("VSTPlugin") == std::string::npos);                  // aus
+            m.micFx = 2; m.micDevice = L"\xC4\xD6"; CHECK(BuildConfig(m, "", "", "", "", mic).find("Device: ") == std::string::npos);   // Name ohne einfache Zeichen: kein Abschnitt
+            m.micDevice = L"Blue Yeti"; m.micMode = 2; const std::string both = BuildConfig(m, "", "", "", "", mic);
+            CHECK(both.find("Filter: ON HP Fc 90 Hz") != std::string::npos && both.find("VSTPlugin: Library") != std::string::npos);   // Filter und Plugin zusammen
+            const std::string i0 = MicIniText(0), i2 = MicIniText(2), i3 = MicIniText(3);
+            CHECK(i0.find("bypass=1") != std::string::npos && i0.find("gate=-90") != std::string::npos && i0.find("deess=0") != std::string::npos);
+            CHECK(i2.find("bypass=0") != std::string::npos && i2.find("gate=-50") != std::string::npos && i2.find("gaterange=20") != std::string::npos && i2.find("deess=0.5") != std::string::npos && i2.find("ratio=3") != std::string::npos);
+            CHECK(i3.find("deess=0.8") != std::string::npos && i3.find("gaterange=30") != std::string::npos);
+            CHECK(std::wstring(kMicDllName) == L"DuncansMic.dll" && std::wstring(kMicIniName) == L"duncans-mic.ini");
+            Settings sv; sv.enabled = true; sv.micFx = 3; const std::wstring mf = L"eqmicfx.tmp"; Settings ml; CHECK(SaveSettings(sv, mf) && LoadSettings(ml, mf) && ml.micFx == 3); DeleteFileW(mf.c_str());
+        }
         const std::wstring nf = std::wstring(L"eqnight.tmp"); Settings nl; CHECK(SaveSettings(n, nf) && LoadSettings(nl, nf) && nl.night); DeleteFileW(nf.c_str());
     }
 

@@ -127,6 +127,34 @@ int main(int argc, char** argv)
         std::vector<float> z(4800, 0.f); a.Reset(); a.Process(z.data(), z.data(), 4800);
         bool ok = true; for (float x : z) if (!(x == x) || x != 0.f) ok = false; CHECK(ok);
     }
+    {   // Rauschfilter: Leises wird abgesenkt, Sprache bleibt, kommt schnell wieder auf; aus = unveraendert
+        auto seg = [&](double amp, double sec, double f) { return Sine(amp, sec, fs, f); };
+        std::vector<float> in = seg(0.3, 1.0, 1000.0), q = seg(0.0005, 1.5, 300.0), t3 = seg(0.3, 1.0, 1000.0);
+        in.insert(in.end(), q.begin(), q.end()); in.insert(in.end(), t3.begin(), t3.end());
+        std::vector<float> off = in; Gate g0; g0.SetSampleRate(fs); g0.Process(off.data(), off.data(), static_cast<int>(off.size()));
+        CHECK(off == in);                                                          // nicht aktiv: nichts
+        std::vector<float> out = in; Gate g; g.SetSampleRate(fs); g.SetParams(-50.0, 30.0); g.Process(out.data(), out.data(), static_cast<int>(out.size()));
+        const size_t s1 = static_cast<size_t>(fs), s2 = static_cast<size_t>(2.5 * fs);
+        std::printf("Gate: Sprache %.1f -> %.1f dB, Rauschen %.1f -> %.1f dB, wieder auf %.1f dB\n", PeakDb(in, s1 / 2, s1), PeakDb(out, s1 / 2, s1), PeakDb(in, s1 + 48000, s2), PeakDb(out, s1 + 48000, s2), PeakDb(out, s2 + 24000, out.size()));
+        CHECK(PeakDb(out, s1 / 2, s1) > PeakDb(in, s1 / 2, s1) - 0.3);                              // Sprache durch
+        CHECK(PeakDb(out, s1 + 48000, s2) < PeakDb(in, s1 + 48000, s2) - 15.0);                    // Rauschen deutlich leiser
+        CHECK(PeakDb(out, s2 + 24000, out.size()) > PeakDb(t3, 24000, t3.size()) - 0.3);           // nach 0,5 s wieder voll da
+        std::vector<float> z(4800, 0.f); g.Reset(); g.Process(z.data(), z.data(), 4800);
+        bool ok = true; for (float x : z) if (!(x == x) || x != 0.f) ok = false; CHECK(ok);
+    }
+    {   // De-Esser: ein lautes Zischen (7 kHz) wird leiser, Sprache (1 kHz) bleibt, aus = unveraendert
+        const std::vector<float> s7 = Sine(0.3, 1.0, fs, 7000.0), s1k = Sine(0.3, 1.0, fs, 1000.0);
+        std::vector<float> off = s7; DeEsser d0; d0.SetSampleRate(fs); d0.Process(off.data(), off.data(), static_cast<int>(off.size()));
+        CHECK(off == s7);
+        std::vector<float> o7 = s7, o1 = s1k; DeEsser d; d.SetSampleRate(fs); d.SetAmount(1.0);
+        d.Process(o7.data(), o7.data(), static_cast<int>(o7.size()));
+        DeEsser d2; d2.SetSampleRate(fs); d2.SetAmount(1.0); d2.Process(o1.data(), o1.data(), static_cast<int>(o1.size()));
+        std::printf("De-Esser: 7 kHz %.1f -> %.1f dB, 1 kHz %.1f -> %.1f dB\n", PeakDb(s7, 24000, 48000), PeakDb(o7, 24000, 48000), PeakDb(s1k, 24000, 48000), PeakDb(o1, 24000, 48000));
+        CHECK(PeakDb(o7, 24000, 48000) < PeakDb(s7, 24000, 48000) - 4.0 && PeakDb(o7, 24000, 48000) > PeakDb(s7, 24000, 48000) - 12.0);   // 4 bis 12 dB leiser (max. 10 dB Regelung)
+        CHECK(std::fabs(PeakDb(o1, 24000, 48000) - PeakDb(s1k, 24000, 48000)) < 0.3);                                                       // Sprache unberuehrt
+        std::vector<float> st = s7, st2 = s7; d.Reset(); d.Process(st.data(), st2.data(), static_cast<int>(st.size()));
+        CHECK(st == st2);                                                          // Stereo: beide Kanaele gleich geregelt
+    }
     if (argc > 1) {   // das Plugin selbst
         HMODULE m = LoadLibraryA(argv[1]);
         CHECK(m != nullptr);
@@ -135,7 +163,7 @@ int main(int argc, char** argv)
             Main f = reinterpret_cast<Main>(GetProcAddress(m, "VSTPluginMain"));
             CHECK(f != nullptr);
             AEffect* e = f ? f(nullptr) : nullptr;
-            CHECK(e && e->magic == 0x56737450 && e->numInputs == 2 && e->numOutputs == 2 && e->numParams == 9 && (e->flags & 16));
+            CHECK(e && e->magic == 0x56737450 && e->numInputs == 2 && e->numOutputs == 2 && e->numParams == 12 && (e->flags & 16));
             if (e) {
                 e->dispatcher(e, 0, 0, 0, nullptr, 0);
                 e->dispatcher(e, 10, 0, 0, nullptr, static_cast<float>(fs));
@@ -165,6 +193,46 @@ int main(int argc, char** argv)
             }
             FreeLibrary(m);
         }
+    }
+    if (argc > 1) {   // die Mikrofon-Kopie (DuncansMic.dll) liest duncans-mic.ini aus dem Ordner config neben VSTPlugins und senkt Rauschen ab
+        wchar_t tmp[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, tmp);
+        std::wstring base = std::wstring(tmp) + L"eqmictest" + std::to_wstring(GetCurrentProcessId());
+        for (wchar_t& c : base) if (c == L'\\') c = L'/';
+        CreateDirectoryW(base.c_str(), nullptr);
+        CreateDirectoryW((base + L"/VSTPlugins").c_str(), nullptr);
+        CreateDirectoryW((base + L"/config").c_str(), nullptr);
+        const std::wstring dll = base + L"/VSTPlugins/DuncansMic.dll";
+        wchar_t src[MAX_PATH] = {};
+        MultiByteToWideChar(CP_ACP, 0, argv[1], -1, src, MAX_PATH);
+        CHECK(CopyFileW(src, dll.c_str(), FALSE));
+        const char* ini = "threshold=-24\r\nratio=1\r\nattack=10\r\nrelease=250\r\nmakeup=0\r\nceiling=-1\r\nbypass=1\r\nharm=0\r\nair=0\r\ngate=-50\r\ngaterange=30\r\ndeess=0\n";
+        FILE* f = _wfopen((base + L"/config/duncans-mic.ini").c_str(), L"wb");
+        if (f) { fwrite(ini, 1, strlen(ini), f); fclose(f); }
+        HMODULE m = LoadLibraryW(dll.c_str());
+        CHECK(m != nullptr);
+        if (m) {
+            typedef AEffect* (*Main)(void*);
+            AEffect* e = reinterpret_cast<Main>(GetProcAddress(m, "VSTPluginMain"))(nullptr);
+            e->dispatcher(e, 0, 0, 0, nullptr, 0);                           // open: findet und liest die Ini
+            e->dispatcher(e, 10, 0, 0, nullptr, static_cast<float>(fs));
+            Sleep(900);                                                      // der Hintergrund-Thread prueft alle 0,5 s
+            std::vector<float> in = Sine(0.0005, 1.5, fs, 300.0), in2 = in, out(in.size()), out2(in.size());
+            for (size_t off = 0; off < in.size(); off += 512) {
+                const int n = static_cast<int>(std::min<size_t>(512, in.size() - off));
+                float* bi[2] = { in.data() + off, in2.data() + off }; float* bo[2] = { out.data() + off, out2.data() + off };
+                e->processReplacing(e, bi, bo, n);
+            }
+            std::printf("Mikrofon-Kopie: Rauschen %.1f -> %.1f dB\n", PeakDb(in, 48000, in.size()), PeakDb(out, 48000, out.size()));
+            CHECK(PeakDb(out, 48000, out.size()) < PeakDb(in, 48000, in.size()) - 15.0);
+            e->dispatcher(e, 1, 0, 0, nullptr, 0);
+            FreeLibrary(m);
+        }
+        DeleteFileW((base + L"/config/duncans-mic.ini").c_str());
+        DeleteFileW(dll.c_str());
+        RemoveDirectoryW((base + L"/config").c_str());
+        RemoveDirectoryW((base + L"/VSTPlugins").c_str());
+        RemoveDirectoryW(base.c_str());
     }
     std::printf("%d Pruefungen, %d Fehler\n", g_n, g_fail);
     return g_fail ? 1 : 0;
