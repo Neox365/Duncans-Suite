@@ -81,6 +81,17 @@ int main()
             CHECK(CompIniText(3).find("ratio=4") != std::string::npos && CompIniText(1).find("bypass=0") != std::string::npos);
             Settings cs; cs.enabled = true; cs.comp = 3; const std::wstring cf = L"eqcomp.tmp"; Settings cl; CHECK(SaveSettings(cs, cf) && LoadSettings(cl, cf) && cl.comp == 3); DeleteFileW(cf.c_str());
         }
+        {   // Crossfeed: Mitte/Seite-Zeilen mit Seiten-Absenkung, nicht bei aus/Mono/Raumklang; Stufen werden gespeichert
+            Settings c; c.enabled = true; c.cross = 2;
+            const std::string xt = BuildConfig(c);
+            CHECK(xt.find("Channel: R") != std::string::npos && xt.find("LSC Fc 700 Hz Gain -6 dB") != std::string::npos && xt.find("Copy: R=L+-2.0*R") != std::string::npos);
+            c.cross = 3; CHECK(BuildConfig(c).find("Gain -9 dB") != std::string::npos);
+            c.cross = 1; CHECK(BuildConfig(c).find("Gain -3 dB") != std::string::npos);
+            c.cross = 0; CHECK(BuildConfig(c).find("700 Hz") == std::string::npos);
+            c.cross = 2; c.mono = true; CHECK(BuildConfig(c).find("700 Hz") == std::string::npos);
+            CHECK(ClampCross(-1) == 0 && ClampCross(3) == 3 && ClampCross(4) == 0 && std::wstring(CrossName(1)) == L"leicht");
+            Settings cs; cs.enabled = true; cs.cross = 3; const std::wstring cf = L"eqcross.tmp"; Settings cl; CHECK(SaveSettings(cs, cf) && LoadSettings(cl, cf) && cl.cross == 3); DeleteFileW(cf.c_str());
+        }
         const std::wstring nf = std::wstring(L"eqnight.tmp"); Settings nl; CHECK(SaveSettings(n, nf) && LoadSettings(nl, nf) && nl.night); DeleteFileW(nf.c_str());
     }
 
