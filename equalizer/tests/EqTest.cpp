@@ -1,6 +1,7 @@
 // Logik-Tests fuer Duncan's Equalizer (ohne Oberflaeche, ohne echtes Equalizer APO)
 #include "../EqCurve.h"
 #include "../EqLogic.h"
+#include "../AutoEqSearch.h"
 
 #include <cstring>
 #include <algorithm>
@@ -129,6 +130,42 @@ int main()
             Settings pk; pk.loud = 3; pk.dialog = 3; pk.width = 2; CHECK(PreampDb(pk) == -(5 + 3 + 2));
             Settings sv; sv.enabled = true; sv.air = 1; sv.loud = 2; sv.dialog = 3; sv.width = 3; sv.subsonic = true; const std::wstring vf = L"eqveredel.tmp"; Settings vl;
             CHECK(SaveSettings(sv, vf) && LoadSettings(vl, vf) && vl.air == 1 && vl.loud == 2 && vl.dialog == 3 && vl.width == 3 && vl.subsonic); DeleteFileW(vf.c_str());
+        }
+        {   // Profil-Vorlagen
+            CHECK(TemplateCount() == 4 && std::wstring(TemplateName(0)) == L"Film" && std::wstring(TemplateName(3)) == L"Nacht");
+            Settings s; s.enabled = true; s.bass = true; s.voice = true; s.cross = 3; s.width = 2; s.balance = -4; s.extra = { "Preamp: -3 dB" };
+            ApplyTemplate(s, 0);
+            CHECK(s.comp == 1 && s.dialog == 2 && !s.bass && !s.voice && s.cross == 0 && s.width == 0);              // alles zurueckgesetzt, Film gesetzt
+            CHECK(s.balance == -4 && s.extra.size() == 1 && s.enabled);                                              // Korrektur und Balance bleiben
+            bool anyGain = false; for (int b = 0; b < kBands; ++b) if (s.gains[b] != 0) anyGain = true; CHECK(anyGain);   // Film-Voreinstellung
+            ApplyTemplate(s, 3); CHECK(s.night && s.comp == 2 && s.subsonic && s.loud == 1 && s.dialog == 0);
+            ApplyTemplate(s, 1); CHECK(s.harm == 1 && !s.night && !s.subsonic);
+            ApplyTemplate(s, 2); CHECK(s.width == 1 && s.harm == 0);
+            const std::vector<std::wstring> fa = TemplateApps(0), ma = TemplateApps(1);
+            CHECK(!fa.empty() && !ma.empty() && fa.size() <= kMaxProfileApps && ma.size() <= kMaxProfileApps && TemplateApps(3).empty());
+            for (const std::wstring& a : fa) for (const std::wstring& b : ma) CHECK(a != b);                         // kein Programm in zwei Vorlagen
+        }
+        {   // AutoEq-Suche: Liste lesen, suchen, Adresse bauen
+            const std::string md = "# Index\n"
+                "Text\n"
+                "\n"
+                "- [Sennheiser HD 650](./oratory1990/over-ear/Sennheiser%20HD%20650) by oratory1990\r\n"
+                "- [Sennheiser HD 650](./crinacle/GRAS%2043AG-7%20over-ear/Sennheiser%20HD%20650) by crinacle on GRAS 43AG-7\n"
+                "- [1MORE Aero (ANC Off)](./HypetheSonics/GRAS%20RA0045%20in-ear/1MORE%20Aero%20(ANC%20Off)) by HypetheSonics on GRAS RA0045\n"
+                "- [Bose QC35](./Rtings/over-ear/Bose%20QC35) by Rtings\n"
+                "- [Boese](./../etc/passwd) by x\n"
+                "- [Evil](./a/b?x=1) by y\n"
+                "- kaputt\n";
+            const std::vector<autoeq::Entry> list = autoeq::ParseIndex(md);
+            CHECK(list.size() == 4);                                                                                 // zwei unsichere Pfade und Muell uebersprungen
+            CHECK(list[0].name == "Sennheiser HD 650" && list[0].source == "oratory1990" && list[1].source == "crinacle");
+            CHECK(list[2].name == "1MORE Aero (ANC Off)" && list[2].path == "HypetheSonics/GRAS%20RA0045%20in-ear/1MORE%20Aero%20(ANC%20Off)");   // Klammern im Pfad
+            const std::vector<int> r = autoeq::Search(list, "hd 650");
+            CHECK(r.size() == 2 && r[0] == 0 && r[1] == 1);                                                          // oratory1990 zuerst
+            CHECK(autoeq::Search(list, "BOSE").size() == 1 && autoeq::Search(list, "650 sennheiser").size() == 2 && autoeq::Search(list, "xyz").empty() && autoeq::Search(list, "  ").empty());
+            CHECK(autoeq::Search(list, "crinacle").size() == 1);                                                     // auch nach Quelle
+            CHECK(autoeq::ParametricUrlPath(list[0]) == L"/jaakkopasanen/AutoEq/master/results/oratory1990/over-ear/Sennheiser%20HD%20650/Sennheiser%20HD%20650%20ParametricEQ.txt");
+            CHECK(autoeq::IsSafePath("a/b%20c") && !autoeq::IsSafePath("../a/b") && !autoeq::IsSafePath("a") && !autoeq::IsSafePath("/a/b") && !autoeq::IsSafePath("a//b") && !autoeq::IsSafePath("a/b c") && !autoeq::IsSafePath("a/b#"));
         }
         const std::wstring nf = std::wstring(L"eqnight.tmp"); Settings nl; CHECK(SaveSettings(n, nf) && LoadSettings(nl, nf) && nl.night); DeleteFileW(nf.c_str());
     }

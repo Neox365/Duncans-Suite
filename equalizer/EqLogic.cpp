@@ -809,6 +809,45 @@ int FindProfile(const std::vector<Profile>& list, const std::wstring& name)
     return -1;
 }
 
+int TemplateCount() { return 4; }
+const wchar_t* TemplateName(int i)
+{
+    static const wchar_t* const n[4] = { L"Film", L"Musik", L"Spiele", L"Nacht" };
+    return n[i < 0 || i > 3 ? 0 : i];
+}
+const wchar_t* TemplateHint(int i)
+{
+    static const wchar_t* const h[4] = { L"Dialoge klar, laute Stellen leiser", L"Voller Bass, ausgewogener Klang", L"Klare Ortung, breite Bühne", L"Leise für Nachbarn, Dialoge verständlich" };
+    return h[i < 0 || i > 3 ? 0 : i];
+}
+void ApplyTemplate(Settings& s, int i)
+{
+    for (int b = 0; b < kBands; ++b) s.gains[b] = 0;
+    s.preamp = 0; s.bass = false; s.voice = false; s.night = false; s.subsonic = false;
+    s.comp = s.harm = s.air = s.loud = s.dialog = s.width = s.cross = 0;
+    auto preset = [&](const wchar_t* name) {
+        for (int k = 0; k < PresetCount(); ++k)
+            if (std::wstring(PresetAt(k).name) == name)
+                for (int b = 0; b < kBands; ++b) s.gains[b] = PresetAt(k).gains[b];
+    };
+    switch (i)
+    {
+    case 0: preset(L"Film"); s.comp = 1; s.dialog = 2; break;
+    case 1: preset(L"Musik"); s.harm = 1; break;
+    case 2: preset(L"Spiele"); s.width = 1; break;
+    default: s.night = true; s.comp = 2; s.subsonic = true; s.loud = 1; break;
+    }
+}
+std::vector<std::wstring> TemplateApps(int i)
+{
+    switch (i)
+    {
+    case 0: return { L"vlc", L"mpc-hc64", L"mpc-hc", L"mpc-be64", L"mpc-be", L"potplayermini64", L"potplayermini", L"kodi" };
+    case 1: return { L"spotify", L"itunes", L"foobar2000", L"musicbee", L"aimp", L"tidal", L"deezer", L"winamp" };
+    default: return {};
+    }
+}
+
 int ProfileForDevice(const std::vector<Profile>& list, const std::wstring& device)
 {
     if (device.empty())
