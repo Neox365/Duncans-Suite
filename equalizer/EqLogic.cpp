@@ -208,6 +208,12 @@ std::string CompIniText(int level)
     snprintf(b, sizeof b, "threshold=%g\r\nratio=%g\r\nattack=%g\r\nrelease=%g\r\nmakeup=%g\r\nceiling=%g\r\nbypass=%d\r\n", p[0], p[1], p[2], p[3], p[4], p[5], level <= 0 ? 1 : 0);
     return b;
 }
+int ClampCross(int level) { return level < 0 || level > 3 ? 0 : level; }
+const wchar_t* CrossName(int level)
+{
+    static const wchar_t* const n[4] = { L"aus", L"leicht", L"normal", L"stark" };
+    return n[ClampCross(level)];
+}
 const wchar_t* const kStageIrName = L"duncans-room.wav";
 const wchar_t* const kStageFxName = L"duncans-room-fx.wav";
 
@@ -366,7 +372,9 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
     const bool useIr = !irFile.empty() && IsSafeConfigPath(irFile);
     const bool useComp = ClampComp(s.comp) > 0 && !compFile.empty() && IsSafeConfigPath(compFile);
     const bool useStage = !stageFile.empty() && IsSafeConfigPath(stageFile) && StageActive(s.stage);
-    if (!anyBand && !s.bass && !s.voice && !s.night && s.extra.empty() && s.preamp == 0 && balance == 0 && delay == 0 && !s.mono && !useIr && !useStage && !useComp)
+    const int cross = ClampCross(s.cross);
+    const bool useCross = cross > 0 && !s.mono && !useStage;                 // bei Mono und im Raumklang ueberfluessig
+    if (!anyBand && !s.bass && !s.voice && !s.night && s.extra.empty() && s.preamp == 0 && balance == 0 && delay == 0 && !s.mono && !useIr && !useStage && !useComp && !useCross)
         return t + "# Alle Regler stehen auf 0\r\n";
     if (TotalPreampDb(s) != 0)
         t += "Preamp: " + Num(TotalPreampDb(s)) + " dB\r\n";
@@ -457,6 +465,15 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
         t += "Filter: ON LSC Fc 100 Hz Gain " + Num(std::clamp(s.stage.bass, -kStageToneMax, kStageToneMax)) + " dB\r\n";            // Bass im Raumklang
     if (useStage && s.stage.voice != 0)
         t += "Filter: ON PK Fc 2500 Hz Gain " + Num(std::clamp(s.stage.voice, -kStageToneMax, kStageToneMax)) + " dB Q 0.8\r\n";   // Dialog im Raumklang
+    if (useCross)
+    {
+        // Crossfeed: Mitte/Seite bilden, die Seite (L-R) bei Tiefen leiser machen, zurueck zu L/R. Dadurch gelangt ein Teil der tiefen Frequenzen
+        // auf das jeweils andere Ohr, wie bei Lautsprechern. Arbeitet nur auf L und R, gilt also fuer jede Kanalzahl. Die Pegel steigen nie.
+        static const int dB[4] = { 0, -3, -6, -9 };
+        t += "Copy: L=L+R\r\nCopy: R=0.5*L+-1.0*R\r\nCopy: L=0.5*L\r\n";
+        t += "Channel: R\r\nFilter: ON LSC Fc 700 Hz Gain " + Num(dB[cross]) + " dB\r\nChannel: all\r\n";
+        t += "Copy: L=L+R\r\nCopy: R=L+-2.0*R\r\n";
+    }
     if (balance != 0)                                                        // die lautere Seite bleibt, die andere wird leiser
         t += std::string("Channel: ") + (balance < 0 ? "R" : "L") + "\r\nPreamp: -" + Num(std::abs(balance)) + " dB\r\nChannel: all\r\n";
     if (delay != 0)                                                          // die Seite, die spaeter kommen soll, wird verzoegert
@@ -483,7 +500,7 @@ std::wstring SettingsPath()
 bool SaveSettings(const Settings& s, const std::wstring& path)
 {
     std::string t = std::string("enabled=") + (s.enabled ? "1" : "0") + "\r\nkeeprunning=" + (s.keepRunning ? "1" : "0") + "\r\nhotkeys=" + (s.hotkeys ? "1" : "0") + "\r\nspectrum=" + (s.spectrum ? "1" : "0") + "\r\nautogain=" + (s.autoGain ? "1" : "0") + "\r\nbass=" + (s.bass ? "1" : "0") +
-                    "\r\nvoice=" + (s.voice ? "1" : "0") + "\r\nnight=" + (s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(s.comp)) + "\r\nbalance=" + Num(std::clamp(s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(s.delay, -kMaxDelay, kMaxDelay)) + "\r\nmic=" + Num(s.micMode) + "\r\nmicdevice=" + ToUtf8(s.micDevice) + "\r\nir=" + ToUtf8(s.irPath) + "\r\nstage=" + StageText(s.stage) + "\r\ngains=";
+                    "\r\nvoice=" + (s.voice ? "1" : "0") + "\r\nnight=" + (s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(s.comp)) + "\r\ncross=" + Num(ClampCross(s.cross)) + "\r\nbalance=" + Num(std::clamp(s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(s.delay, -kMaxDelay, kMaxDelay)) + "\r\nmic=" + Num(s.micMode) + "\r\nmicdevice=" + ToUtf8(s.micDevice) + "\r\nir=" + ToUtf8(s.irPath) + "\r\nstage=" + StageText(s.stage) + "\r\ngains=";
     for (int b = 0; b < kBands; ++b)
         t += (b ? "," : "") + Num(ClampGain(s.gains[b]));
     t += "\r\n";
@@ -517,6 +534,7 @@ bool LoadSettings(Settings& s, const std::wstring& path)
         else if (key == "voice") s.voice = val == "1";
         else if (key == "night") s.night = val == "1";
         else if (key == "comp") s.comp = ClampComp(std::atoi(val.c_str()));
+        else if (key == "cross") s.cross = ClampCross(std::atoi(val.c_str()));
         else if (key == "balance") s.balance = std::clamp(std::atoi(val.c_str()), -kMaxBalance, kMaxBalance);
         else if (key == "mono") s.mono = val == "1";
         else if (key == "delay") s.delay = std::clamp(std::atoi(val.c_str()), -kMaxDelay, kMaxDelay);
@@ -796,7 +814,7 @@ int ProfileForApps(const std::vector<Profile>& list, const std::vector<std::wstr
 static std::string ProfileBlock(const Profile& p, bool withDevice)
 {
     std::string t = "[profile]\r\nname=" + ToUtf8(p.name) + "\r\ndevice=" + (withDevice ? ToUtf8(p.device) : std::string()) + "\r\napps=" + (withDevice ? AppsLine(p) : std::string()) + "\r\nbass=" + (p.s.bass ? "1" : "0") +
-                    "\r\nvoice=" + (p.s.voice ? "1" : "0") + "\r\nnight=" + (p.s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(p.s.comp)) + "\r\nbalance=" + Num(std::clamp(p.s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (p.s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(p.s.delay, -kMaxDelay, kMaxDelay)) +
+                    "\r\nvoice=" + (p.s.voice ? "1" : "0") + "\r\nnight=" + (p.s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(p.s.comp)) + "\r\ncross=" + Num(ClampCross(p.s.cross)) + "\r\nbalance=" + Num(std::clamp(p.s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (p.s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(p.s.delay, -kMaxDelay, kMaxDelay)) +
                     (withDevice && !p.s.irPath.empty() ? "\r\nir=" + ToUtf8(p.s.irPath) : std::string()) + "\r\nstage=" + StageText(p.s.stage) + "\r\npreamp=" + Num(std::clamp(p.s.preamp, -kMaxGain, kMaxGain)) + "\r\ngains=";
     for (int b = 0; b < kBands; ++b)
         t += (b ? "," : "") + Num(ClampGain(p.s.gains[b]));
@@ -921,6 +939,7 @@ bool ParseProfiles(const std::string& data, std::vector<Profile>& list, int& act
         else if (key == "voice") p.s.voice = val == "1";
         else if (key == "night") p.s.night = val == "1";
         else if (key == "comp") p.s.comp = ClampComp(std::atoi(val.c_str()));
+        else if (key == "cross") p.s.cross = ClampCross(std::atoi(val.c_str()));
         else if (key == "balance") p.s.balance = std::clamp(std::atoi(val.c_str()), -kMaxBalance, kMaxBalance);
         else if (key == "mono") p.s.mono = val == "1";
         else if (key == "delay") p.s.delay = std::clamp(std::atoi(val.c_str()), -kMaxDelay, kMaxDelay);

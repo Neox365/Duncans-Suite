@@ -36,7 +36,7 @@ using std::min;
 #include "Spectrum.h"
 
 #ifndef APP_VERSION
-#define APP_VERSION L"0.25.0"   // normalerweise aus CMake
+#define APP_VERSION L"0.26.0"   // normalerweise aus CMake
 #endif
 
 #ifdef _MSC_VER
@@ -55,17 +55,17 @@ const COLORREF kOnEq = RGB(8, 24, 34);              // Schrift auf dem Akzent
 
 const wchar_t* kTitle = L"Duncan's Equalizer";
 const UINT_PTR kTimerApply = 1, kTimerDevice = 2, kTimerDisarm = 3, kTimerMixer = 4, kTimerSpectrum = 5, kTimerApps = 6;
-constexpr int kMixRows = 4;                         // so viele Programme zeigt die Karte "Programme"
+constexpr int kMixRows = 8;                         // so viele Programme zeigt die Karte "Programme"
 const UINT WM_TRAY = WM_APP + 2;                // Symbol im Infobereich
 const UINT WM_SHOWMAIN = WM_APP + 3;            // zweiter Start: bestehendes Fenster zeigen
 const UINT WM_NAME_DONE = WM_APP + 1;      // wParam = 1: Name uebernehmen, 0: abbrechen
 
 enum HitId {
-    H_NONE = -1, H_HERO = 1, H_BASS = 2, H_VOICE = 3, H_NIGHT = 8, H_COMP = 9, H_DOWNLOAD = 4, H_RECHECK = 5, H_CONFIGURATOR = 6, H_ADMIN = 7,
+    H_NONE = -1, H_HERO = 1, H_BASS = 2, H_VOICE = 3, H_NIGHT = 8, H_COMP = 9, H_CROSS = 10, H_DOWNLOAD = 4, H_RECHECK = 5, H_CONFIGURATOR = 6, H_ADMIN = 7,
     H_AUTOSTART = 220, H_KEEP = 221,
     H_PRESET = 10,      // 10 .. 10 + Anzahl Voreinstellungen
     H_PROFILE = 200,    // 200 .. 205: Profil waehlen
-    H_PROFNEW = 210, H_BIND = 211, H_IMPORT = 212, H_PROFDEL = 213, H_SHARE = 214,
+    H_PROFNEW = 210, H_BIND = 211, H_IMPORT = 212, H_PROFDEL = 213, H_SHARE = 214, H_OPTIONS = 215,
     H_BAND = 100,       // 100 .. 109 = Baender, 110 = Preamp
     H_AB = 331, H_AUTOEQ = 332, H_AUTOGAIN = 333,
     H_SPECTRUM = 330,   // Schalter "Spektrum" im Diagramm
@@ -93,7 +93,7 @@ struct App {
     std::wstring settingsPath;
     std::wstring installDir;                       // leer = Equalizer APO nicht gefunden
     bool needAdmin = false;                        // Schreiben im Ordner von Equalizer APO wurde verweigert
-    RECT hero{}, heroToggle{}, adminBar{}, adminBtn{}, presetRect[8]{}, panel{}, band[eq::kBands + 1]{}, btnReset{}, cardBass{}, cardVoice{}, cardNight{}, cardComp{}, confBtn{},
+    RECT hero{}, heroToggle{}, adminBar{}, adminBtn{}, presetRect[8]{}, panel{}, band[eq::kBands + 1]{}, btnReset{}, cardBass{}, cardVoice{}, cardNight{}, cardComp{}, cardCross{}, btnOptions{}, confBtn{},
          setup{}, dlBtn{}, recheckBtn{}, footer{};
     std::vector<eq::Profile> profiles;             // immer mindestens eines
     int active = 0;                                // aktives Profil (Regler, Schalter und Korrektur werden darin gespeichert)
@@ -118,6 +118,7 @@ struct App {
     bool abStage = false;                          // A/B: gerade wird ohne Raumklang gespielt (Equalizer bleibt)
     RECT stageAB{};
     bool abBypass = false;                         // A/B: gerade wird das Original (ohne Equalizer) gespielt
+    int mixVisible = 4;                            // so viele Programmzeilen passen in die Karte
     RECT mix{}, mixName[kMixRows]{}, mixSlider[kMixRows]{}, mixPct[kMixRows]{}, mixMute[kMixRows]{};   // Karte "Programme"
     std::vector<mixer::Entry> mixEntries;          // Programme, die gerade Ton ausgeben
     int mixDrag = -1;                              // Regler, der gerade gezogen wird
@@ -170,7 +171,7 @@ void SyncActive() {                                 // aktuelle Regler/Schalter/
     eq::Profile& p = g.profiles[static_cast<size_t>(g.active)];
     for (int b = 0; b < eq::kBands; ++b) p.s.gains[b] = g.cfg.gains[b];
     p.s.preamp = g.cfg.preamp;
-    p.s.bass = g.cfg.bass; p.s.voice = g.cfg.voice; p.s.night = g.cfg.night; p.s.comp = g.cfg.comp; p.s.extra = g.cfg.extra;
+    p.s.bass = g.cfg.bass; p.s.voice = g.cfg.voice; p.s.night = g.cfg.night; p.s.comp = g.cfg.comp; p.s.cross = g.cfg.cross; p.s.extra = g.cfg.extra;
     p.s.balance = g.cfg.balance; p.s.mono = g.cfg.mono; p.s.delay = g.cfg.delay; p.s.irPath = g.cfg.irPath; p.s.stage = g.cfg.stage;
 }
 
@@ -178,7 +179,7 @@ void LoadActive() {                                 // Einstellungen des aktiven
     const eq::Profile& p = g.profiles[static_cast<size_t>(g.active)];
     for (int b = 0; b < eq::kBands; ++b) g.cfg.gains[b] = p.s.gains[b];
     g.cfg.preamp = p.s.preamp;
-    g.cfg.bass = p.s.bass; g.cfg.voice = p.s.voice; g.cfg.night = p.s.night; g.cfg.comp = p.s.comp; g.cfg.extra = p.s.extra;
+    g.cfg.bass = p.s.bass; g.cfg.voice = p.s.voice; g.cfg.night = p.s.night; g.cfg.comp = p.s.comp; g.cfg.cross = p.s.cross; g.cfg.extra = p.s.extra;
     g.cfg.balance = p.s.balance; g.cfg.mono = p.s.mono; g.cfg.delay = p.s.delay; g.cfg.irPath = p.s.irPath; g.cfg.stage = p.s.stage;
 }
 
@@ -783,22 +784,49 @@ void PollDevice() {                                 // Geraetewechsel erkennen u
     else InvalidateRect(g.hwnd, nullptr, FALSE);
 }
 
+// Profil-Optionen: Binden, Klang, Teilen, AutoEq und Loeschen in einem Menue unter dem Knopf "Optionen"
+bool SoundActive() { return g.cfg.balance != 0 || g.cfg.mono || g.cfg.delay != 0 || g.cfg.micMode != 0 || !g.cfg.irPath.empty(); }
+
+void OptionsMenu() {
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, 1, L"Binden …");
+    AppendMenuW(menu, MF_STRING | (SoundActive() ? MF_CHECKED : 0), 2, L"Klang …");
+    AppendMenuW(menu, MF_STRING, 3, L"Teilen …");
+    AppendMenuW(menu, MF_STRING, 4, L"AutoEq-Kurve laden …");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (g.profiles.size() <= 1 ? MF_GRAYED : 0), 5, L"Profil löschen …");
+    POINT pt{ g.btnOptions.right, g.btnOptions.bottom };
+    ClientToScreen(g.hwnd, &pt);
+    const int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_TOPALIGN | TPM_RIGHTALIGN, pt.x, pt.y, 0, g.hwnd, nullptr);
+    DestroyMenu(menu);
+    if (cmd == 1) BindMenu();
+    else if (cmd == 2) SoundMenu();
+    else if (cmd == 3) ShareMenu();
+    else if (cmd == 4) ImportAutoEq();
+    else if (cmd == 5) {
+        const std::wstring q = L"Profil „" + g.profiles[static_cast<size_t>(g.active)].name + L"“ wirklich löschen?";
+        if (MessageBoxW(g.hwnd, q.c_str(), L"Profil löschen", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) { g.delArmed = true; DeleteProfile(); Layout(); }
+    }
+}
+
 // ---------- Layout ----------
 int TrackTop() { return g.panel.top + S(42); }
 int TrackBottom() { return g.panel.bottom - S(106); }
 
 // ---------- Programme (Lautstaerke je Programm) ----------
 void LayoutMixerRows() {
-    const int n = std::min(static_cast<int>(g.mixEntries.size()), kMixRows);
     for (int i = 0; i < kMixRows; ++i) g.mixName[i] = g.mixSlider[i] = g.mixPct[i] = g.mixMute[i] = RECT{};
     if (g.mix.right <= g.mix.left) return;
+    const int pitch = S(42), h = S(34);
+    g.mixVisible = std::clamp((static_cast<int>(g.mix.bottom - g.mix.top) - S(58) - S(40)) / pitch, 1, kMixRows);
+    const int n = std::min(static_cast<int>(g.mixEntries.size()), g.mixVisible);
     for (int i = 0; i < n; ++i) {
-        const int y0 = g.mix.top + S(52) + i * S(32), h = S(28);
-        const int l = g.mix.left + S(20), r = g.mix.right - S(20);
-        g.mixMute[i] = { r - S(64), y0, r, y0 + h };
-        g.mixPct[i] = { g.mixMute[i].left - S(52), y0, g.mixMute[i].left - S(8), y0 + h };
-        g.mixName[i] = { l, y0, l + S(110), y0 + h };
-        g.mixSlider[i] = { g.mixName[i].right + S(8), y0, g.mixPct[i].left - S(8), y0 + h };
+        const int y0 = g.mix.top + S(56) + i * pitch;
+        const int l = g.mix.left + S(22), r = g.mix.right - S(22);
+        g.mixMute[i] = { r - S(70), y0, r, y0 + h };
+        g.mixPct[i] = { g.mixMute[i].left - S(56), y0, g.mixMute[i].left - S(8), y0 + h };
+        g.mixName[i] = { l, y0, l + S(150), y0 + h };
+        g.mixSlider[i] = { g.mixName[i].right + S(10), y0, g.mixPct[i].left - S(10), y0 + h };
     }
 }
 
@@ -840,6 +868,7 @@ void Layout() {
     int y = g.hero.bottom + S(14);
     g.adminBar = g.adminBtn = RECT{};
     g.tabRect[0] = g.tabRect[1] = g.stageAB = g.stageCard = g.stageOn = g.stageTest = g.stageHead = g.stageSurr = g.sliderCard = g.stagePrev = RECT{};
+    g.cardCross = g.cardComp = g.autoCard = RECT{};
     for (RECT& r : g.roomChip) r = RECT{};
     for (RECT& r : g.sliderRect) r = RECT{};
     HDC dc = GetDC(g.hwnd);
@@ -879,19 +908,23 @@ void Layout() {
     g.btnReset = { g.panel.right - S(14) - S(150), g.panel.bottom - S(40), g.panel.right - S(14), g.panel.bottom - S(10) };
     y = g.panel.bottom + S(14);
     const int third = (R - 2 * m - 2 * S(12)) / 3;
-    g.cardBass = { m, y, m + third, y + S(58) };
-    g.cardVoice = { m + third + S(12), y, m + 2 * third + S(12), y + S(58) };
-    g.cardNight = { m + 2 * third + 2 * S(12), y, R - m, y + S(58) };
+    g.cardBass = { m, y, m + third, y + S(96) };                    // drei Schnell-Schalter in einer Reihe
+    g.cardVoice = { m + third + S(12), y, m + 2 * third + S(12), y + S(96) };
+    g.cardNight = { m + 2 * third + 2 * S(12), y, R - m, y + S(96) };
     y = g.cardBass.bottom + S(14);
-    g.cardComp = { m, y, R - m, y + S(58) };
-    y = g.cardComp.bottom + S(14);
+    if (!wide) { g.cardComp = { m, y, R - m, y + S(58) }; y = g.cardComp.bottom + S(14); }   // schmales Fenster: Kompressor unter den Schaltern (sonst in der rechten Spalte)
 
     // Profile: Titelzeile, Reihe mit Profil-Schaltflaechen, Reihe mit drei Knoepfen
-    g.profCard = { m, y, R - m, y + S(120) };
+    g.profCard = { m, y, R - m, y + S(86) };
     const int ix = g.profCard.left + S(18), ir = g.profCard.right - S(18);
     const int n = static_cast<int>(g.profiles.size());
     const bool canNew = n < eq::kMaxProfiles;
-    const int avail = (ir - ix) - (canNew ? S(78) + S(8) : 0) - (n - 1) * S(8);
+    const int row1 = g.profCard.top + S(40), h1 = S(34);
+    const int optW = TextWidth(dc, g.fBold, L"Optionen ▾") + S(30);
+    g.btnOptions = { ir - optW, row1, ir, row1 + h1 };
+    g.btnBind = g.btnImport = g.btnShare = g.btnOptions;             // die Untermenues klappen unter "Optionen" auf
+    g.btnDel = g.btnAutoEq = RECT{};
+    const int avail = (ir - ix) - optW - S(8) - (canNew ? S(78) + S(8) : 0) - (n - 1) * S(8);
     std::vector<int> w(static_cast<size_t>(n));
     int sum = 0;
     for (int i = 0; i < n; ++i) { w[static_cast<size_t>(i)] = TextWidth(dc, g.fBold, g.profiles[static_cast<size_t>(i)].name) + S(30); sum += w[static_cast<size_t>(i)]; }
@@ -899,7 +932,6 @@ void Layout() {
         int wi = sum > avail ? std::max(S(56), w[static_cast<size_t>(i)] * avail / std::max(1, sum)) : w[static_cast<size_t>(i)];
         w[static_cast<size_t>(i)] = wi;
     }
-    const int row1 = g.profCard.top + S(34), h1 = S(34);
     int px = ix;
     for (int i = 0; i < n && i < eq::kMaxProfiles; ++i) {
         g.profChip[i] = { px, row1, px + w[static_cast<size_t>(i)], row1 + h1 };
@@ -908,19 +940,6 @@ void Layout() {
     for (int i = n; i < eq::kMaxProfiles; ++i) g.profChip[i] = RECT{};
     g.profNew = canNew ? RECT{ px, row1, px + S(78), row1 + h1 } : RECT{};
     g.nameRect = { ix, row1, ir, row1 + h1 };
-    const int row2 = g.profCard.top + S(76), h2 = S(32);
-    const int bw1 = TextWidth(dc, g.fBold, L"Binden …") + S(28);
-    const int bw2 = TextWidth(dc, g.fBold, L"Klang …") + S(28);
-    const int bwS = TextWidth(dc, g.fBold, L"Teilen …") + S(28);
-    const int bw3 = TextWidth(dc, g.fBold, g.delArmed ? L"Wirklich?" : L"Löschen") + S(28);
-    g.btnBind = { ix, row2, ix + bw1, row2 + h2 };
-    g.btnImport = { g.btnBind.right + S(8), row2, g.btnBind.right + S(8) + bw2, row2 + h2 };
-    g.btnShare = { g.btnImport.right + S(8), row2, g.btnImport.right + S(8) + bwS, row2 + h2 };
-    g.btnDel = { ir - bw3, row2, ir, row2 + h2 };
-    {   // "AutoEq ..." nur, wenn es neben "Teilen" noch hinpasst (sonst steht es im Teilen-Menue)
-        const int bwA = TextWidth(dc, g.fBold, L"AutoEq") + S(22), ax = g.btnShare.right + S(8);
-        g.btnAutoEq = ax + bwA + S(8) <= g.btnDel.left ? RECT{ ax, row2, ax + bwA, row2 + h2 } : RECT{};
-    }
     y = g.profCard.bottom + S(14);
     const int cw = TextWidth(dc, g.fBold, L"Geräte auswählen") + S(36);
     g.confBtn = { m, y, m + cw, y + S(36) };
@@ -929,14 +948,11 @@ void Layout() {
     g.btnAuto = { g.confBtn.right + S(10), y, g.confBtn.right + S(10) + TextWidth(dc, g.fBold, autoLabel) + S(28), y + S(36) };
     g.btnKeep = { g.btnAuto.right + S(10), y, g.btnAuto.right + S(10) + TextWidth(dc, g.fBold, keepLabel) + S(28), y + S(36) };
     ReleaseDC(g.hwnd, dc);
-    g.graph = g.info = g.specBtn = g.autoCard = RECT{};
-    if (wide && !g.installDir.empty() && g.profCard.bottom > 0) {   // rechte Spalte: Diagramm oben, Kurven-Infos unten bis zur Unterkante der Profile
+    if (wide && !g.installDir.empty() && g.profCard.bottom > 0) {   // rechte Spalte: Auto-Lautstaerke, Kompressor und Programme, bis zur Unterkante der linken Spalte
         const int x0 = R + S(2), x1 = cr.right - m;
-        g.info = { x0, g.profCard.bottom - S(132), x1, g.profCard.bottom };
-        g.mix = { x0, g.info.top - S(14) - S(210), x1, g.info.top - S(14) };
-        g.autoCard = { x0, g.mix.top - S(14) - S(64), x1, g.mix.top - S(14) };
-        g.graph = { x0, g.hero.top, x1, g.autoCard.top - S(14) };
-        g.specBtn = { g.graph.right - S(138), g.graph.top + S(10), g.graph.right - S(20), g.graph.top + S(36) };
+        g.autoCard = { x0, g.hero.top, x1, g.hero.top + S(72) };
+        g.cardComp = { x0, g.autoCard.bottom + S(12), x1, g.autoCard.bottom + S(12) + S(72) };
+        g.mix = { x0, g.cardComp.bottom + S(14), x1, g.confBtn.bottom };
     } else g.mix = RECT{};
     {   // Reiter "Equalizer" | "Raumklang" oben rechts neben dem Titel und die Seite "Raumklang"
         HDC tdc = GetDC(g.hwnd);
@@ -971,8 +987,13 @@ void Layout() {
                 const int top = g.sliderCard.top + S(10) + i * S(60);
                 g.sliderRect[i] = { g.sliderCard.left + S(26), top + S(26), g.sliderCard.right - S(26), top + S(50) };
             }
-            g.stagePrev = wide ? RECT{ R + S(2), g.hero.top, cr.right - m, g.sliderCard.bottom }
-                               : RECT{ m, g.sliderCard.bottom + S(14), R - m, g.sliderCard.bottom + S(14) + S(172) };
+            if (wide) {                                   // rechts: Buehnenansicht, darunter der einfache Crossfeed
+                g.stagePrev = { R + S(2), g.hero.top, cr.right - m, g.sliderCard.bottom - S(86) };
+                g.cardCross = { R + S(2), g.stagePrev.bottom + S(14), cr.right - m, g.sliderCard.bottom };
+            } else {
+                g.stagePrev = { m, g.sliderCard.bottom + S(14), R - m, g.sliderCard.bottom + S(14) + S(172) };
+                g.cardCross = { m, g.stagePrev.bottom + S(14), R - m, g.stagePrev.bottom + S(14) + S(72) };
+            }
         }
     }
     if (g.stagePrev.right > g.stagePrev.left) {   // "Ohne Raumklang (halten)" oben rechts in der Bühnenansicht
@@ -1018,11 +1039,22 @@ int YToGain(int y) {
     return eq::ClampGain(static_cast<int>(std::lround(eq::kMaxGain - f * 2 * eq::kMaxGain)));
 }
 
+// Kachel fuer die Schnell-Schalter: Titel, kurze Beschreibung, unten Schalter mit "an"/"aus" (nichts wird abgeschnitten)
+void DrawTile(HDC dc, const RECT& card, const wchar_t* title, const wchar_t* desc, bool on, bool hot) {
+    FillRound(dc, card, S(14), hot ? kCardHover : kCard, on ? Blend(kBorder, kEq, 55) : (hot ? kBorderHot : kBorder));
+    const int pad = S(16);
+    DrawText2(dc, g.fBold, kText, { card.left + pad, card.top + S(12), card.right - pad, card.top + S(34) }, title, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    DrawText2(dc, g.fSmall, kTextDim, { card.left + pad, card.top + S(34), card.right - pad, card.top + S(54) }, desc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    DrawText2(dc, g.fSmall, on ? kEq : kTextDim, { card.left + pad, card.bottom - S(40), card.left + pad + S(60), card.bottom - S(12) }, on ? L"an" : L"aus", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawToggle(dc, { card.right - pad - S(52), card.bottom - S(40), card.right - pad, card.bottom - S(12) }, on, hot);
+}
+
 void DrawSwitchCard(HDC dc, const RECT& card, const wchar_t* title, const wchar_t* desc, bool on, bool hot) {
     FillRound(dc, card, S(14), hot ? kCardHover : kCard, on ? Blend(kBorder, kEq, 55) : (hot ? kBorderHot : kBorder));
     const int pad = S(18);
     DrawText2(dc, g.fBold, kText, { card.left + pad, card.top + S(9), card.right - S(86), card.top + S(9) + S(24) }, title);
-    DrawText2(dc, g.fSmall, kTextDim, { card.left + pad, card.top + S(9) + S(24), card.right - S(86), card.bottom - S(4) }, desc, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS);
+    DrawText2(dc, g.fSmall, kTextDim, { card.left + pad, card.top + S(9) + S(24), card.right - S(86), card.bottom - S(4) }, desc,
+              card.bottom - card.top >= S(66) ? (DT_LEFT | DT_TOP | DT_WORDBREAK | DT_END_ELLIPSIS) : (DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS));   // hohe Karten brechen um
     DrawToggle(dc, { card.right - pad - S(52), card.top + (card.bottom - card.top - S(28)) / 2, card.right - pad, card.top + (card.bottom - card.top - S(28)) / 2 + S(28) }, on, hot);
 }
 
@@ -1077,162 +1109,6 @@ void Paint(HDC dc, const RECT& cr) {
             DrawText2(dc, g.fBold, active ? kOnEq : kText, g.presetRect[i], eq::PresetAt(i).name, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
-        if (g.graph.right > g.graph.left) {   // Frequenzgang: Gesamtwirkung von Reglern, Bass, Sprache und Filtern (ohne Vorverstaerkung)
-            FillRound(dc, g.graph, S(16), kCard, kBorder);
-            FillRound(dc, g.info, S(16), kCard, kBorder);
-            DrawText2(dc, g.fHead, kText, { g.graph.left + S(20), g.graph.top + S(12), g.graph.left + S(240), g.graph.top + S(38) }, L"Frequenzgang");
-            const RECT pl{ g.graph.left + S(48), g.graph.top + S(48), g.graph.right - S(22), g.graph.bottom - S(32) };
-            const float pw = static_cast<float>(pl.right - pl.left), ph = static_cast<float>(pl.bottom - pl.top);
-            const std::vector<double> fr = eq::LogFreqs(300, 20.0, 20000.0);
-            const std::vector<double> db = eq::ResponseDb(g.cfg, fr);
-            const std::vector<double> dbNet = eq::ResponseDb(Effective(), fr, true);       // tatsaechlich: mit Vorverstaerkung (auch der Auto-Lautstaerke)
-            bool netDiffers = false;
-            for (size_t k = 0; k < db.size(); ++k) if (std::fabs(dbNet[k] - db[k]) >= 0.5) netDiffers = true;
-            double peak = 0, hi = -1e9, lo = 1e9, hiF = 0, loF = 0;
-            for (size_t k = 0; k < db.size(); ++k) {
-                peak = std::max(peak, std::fabs(db[k]));
-                if (db[k] > hi) { hi = db[k]; hiF = fr[k]; }
-                if (db[k] < lo) { lo = db[k]; loF = fr[k]; }
-            }
-            for (double v : dbNet) peak = std::max(peak, std::fabs(v));
-            int range = eq::kMaxGain;
-            while (range < peak && range < 24) range += 6;
-            auto xOf = [&](double f) { return pl.left + static_cast<float>(std::log10(f / 20.0) / 3.0) * pw; };
-            auto yOf = [&](double d) { return pl.top + static_cast<float>((range - std::clamp(d, -static_cast<double>(range), static_cast<double>(range))) / (2.0 * range)) * ph; };
-            auto num = [](double v, const wchar_t* fmt) { wchar_t b[48]; swprintf(b, 48, fmt, v); std::wstring t = b; for (wchar_t& ch : t) if (ch == L'.') ch = L','; return t; };
-            auto freqText = [&](double f) { return f >= 1000 ? num(f / 1000.0, L"%.2f kHz") : num(f, L"%.0f Hz"); };
-            Gdiplus::Graphics gr(dc);
-            gr.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-            const COLORREF gridC = Blend(kCard, RGB(255, 255, 255), 9), zeroC = Blend(kCard, RGB(255, 255, 255), 24);
-            Gdiplus::Pen grid(Gdiplus::Color(255, GetRValue(gridC), GetGValue(gridC), GetBValue(gridC)), 1.f);
-            Gdiplus::Pen zero(Gdiplus::Color(255, GetRValue(zeroC), GetGValue(zeroC), GetBValue(zeroC)), 1.f);
-            for (int d = -range; d <= range; d += 6) {   // waagerechte Linien alle 6 dB
-                const float yy = yOf(d);
-                gr.DrawLine(d == 0 ? &zero : &grid, static_cast<float>(pl.left), yy, static_cast<float>(pl.right), yy);
-                DrawText2(dc, g.fSmall, kTextDim, { g.graph.left + S(8), static_cast<int>(yy) - S(9), pl.left - S(8), static_cast<int>(yy) + S(9) },
-                          d > 0 ? L"+" + std::to_wstring(d) : std::to_wstring(d), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-            }
-            static const struct { double f; const wchar_t* t; } kMarks[] = { {50, L"50"}, {100, L"100"}, {200, L"200"}, {500, L"500"}, {1000, L"1k"}, {2000, L"2k"}, {5000, L"5k"}, {10000, L"10k"} };
-            for (const auto& mk : kMarks) {
-                const float xx = xOf(mk.f);
-                gr.DrawLine(&grid, xx, static_cast<float>(pl.top), xx, static_cast<float>(pl.bottom));
-                DrawText2(dc, g.fSmall, kTextDim, { static_cast<int>(xx) - S(24), pl.bottom + S(6), static_cast<int>(xx) + S(24), pl.bottom + S(26) }, mk.t, DT_CENTER | DT_SINGLELINE);
-            }
-            const spectrum::Snapshot sp = spectrum::Get();
-            const bool showSpec = g.cfg.spectrum && sp.running;
-            if (showSpec) {   // Live-Spektrum: Anzeige von -90 dBFS (unten) bis -10 dBFS (oben), hinter der Kurve
-                std::vector<Gdiplus::PointF> sp2;
-                const float bottomY = static_cast<float>(pl.bottom);
-                sp2.push_back({ xOf(spectrum::BandEdgeHz(0)), bottomY });
-                for (int b = 0; b < spectrum::kBands; ++b) {
-                    const float v = std::clamp((sp.bands[b] + 90.f) / 80.f, 0.f, 1.f);
-                    sp2.push_back({ xOf(spectrum::BandCenterHz(b)), bottomY - v * ph });
-                }
-                sp2.push_back({ xOf(spectrum::BandEdgeHz(spectrum::kBands)), bottomY });
-                const COLORREF sc = on ? Blend(kCard, RGB(255, 255, 255), 55) : Blend(kCard, RGB(255, 255, 255), 30);
-                Gdiplus::SolidBrush specFill(Gdiplus::Color(on ? 42 : 24, GetRValue(sc), GetGValue(sc), GetBValue(sc)));
-                gr.FillPolygon(&specFill, sp2.data(), static_cast<INT>(sp2.size()));
-                Gdiplus::Pen specLine(Gdiplus::Color(on ? 120 : 70, GetRValue(sc), GetGValue(sc), GetBValue(sc)), static_cast<float>(S(1)));
-                gr.DrawLines(&specLine, sp2.data() + 1, static_cast<INT>(sp2.size() - 2));
-            }
-            {   // Schalter und Pegelanzeige in der Kopfzeile
-                const bool hotB = g.hover == H_SPECTRUM;
-                FillRound(dc, g.specBtn, S(10), g.cfg.spectrum ? Blend(kCard, kEq, 16) : (hotB ? kCardHover : Blend(kCard, kBackground, 25)),
-                          g.cfg.spectrum ? Blend(kBorder, kEq, 60) : (hotB ? kBorderHot : kBorder));
-                DrawText2(dc, g.fSmall, g.cfg.spectrum ? kEq : kText, g.specBtn, g.cfg.spectrum ? L"Spektrum: an" : L"Spektrum: aus", DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                // Pegel direkt links vom Schalter (nie darueber), im Platz zwischen Titel und Schalter; mit Buchstaben L/R nur, wenn es breit genug ist
-                const int meterRight = g.specBtn.left - S(10), titleEnd = g.graph.left + S(134);
-                const bool letters = meterRight - titleEnd >= S(72);
-                const int mw = std::min(S(52), meterRight - titleEnd - (letters ? S(16) : 0)), mx0 = meterRight - mw;
-                if (showSpec && mw >= S(24)) {
-                    const float pk[2] = { sp.peakL, sp.peakR };
-                    for (int c = 0; c < 2; ++c) {
-                        const int my0 = g.graph.top + S(c == 0 ? 14 : 24);
-                        if (letters) DrawText2(dc, g.fSmall, kTextDim, { mx0 - S(16), my0 - S(6), mx0 - S(4), my0 + S(12) }, c == 0 ? L"L" : L"R", DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-                        RECT bar{ mx0, my0, mx0 + mw, my0 + S(5) };
-                        FillRound(dc, bar, S(2), Blend(kCard, kBackground, 55), Blend(kCard, kBackground, 55));
-                        const float v = std::clamp((pk[c] + 60.f) / 60.f, 0.f, 1.f);
-                        if (v > 0.01f) {
-                            const COLORREF mc = pk[c] > -1.f ? kRed : (pk[c] > -6.f ? kOrange : kGreen);
-                            RECT fillBar{ mx0, my0, mx0 + std::max(S(3), static_cast<int>(v * mw)), my0 + S(5) };
-                            FillRound(dc, fillBar, S(2), mc, mc);
-                        }
-                    }
-                }
-            }
-            std::vector<Gdiplus::PointF> pts;
-            for (size_t k = 0; k < fr.size(); ++k) pts.push_back({ xOf(fr[k]), yOf(db[k]) });
-            const COLORREF lc = on ? kEq : Blend(kEq, kCard, 55);
-            gr.SetClip(Gdiplus::RectF(static_cast<float>(pl.left), static_cast<float>(pl.top - 2), pw, ph + 4));
-            std::vector<Gdiplus::PointF> area = pts;
-            area.push_back({ pts.back().X, yOf(0) });
-            area.push_back({ pts.front().X, yOf(0) });
-            Gdiplus::SolidBrush fillB(Gdiplus::Color(on ? 50 : 26, GetRValue(lc), GetGValue(lc), GetBValue(lc)));
-            gr.FillPolygon(&fillB, area.data(), static_cast<INT>(area.size()));
-            Gdiplus::Pen glow(Gdiplus::Color(on ? 55 : 30, GetRValue(lc), GetGValue(lc), GetBValue(lc)), static_cast<float>(S(8)));
-            Gdiplus::Pen line(Gdiplus::Color(on ? 240 : 140, GetRValue(lc), GetGValue(lc), GetBValue(lc)), static_cast<float>(S(2)));
-            glow.SetLineJoin(Gdiplus::LineJoinRound);
-            line.SetLineJoin(Gdiplus::LineJoinRound);
-            gr.DrawLines(&glow, pts.data(), static_cast<INT>(pts.size()));
-            gr.DrawLines(&line, pts.data(), static_cast<INT>(pts.size()));
-            if (netDiffers) {   // gestrichelt: was tatsaechlich ankommt (Kurve plus Vorverstaerkung); steigt mit der Auto-Lautstaerke
-                std::vector<Gdiplus::PointF> net;
-                for (size_t k = 0; k < fr.size(); ++k) net.push_back({ xOf(fr[k]), yOf(dbNet[k]) });
-                const COLORREF nc = on ? RGB(255, 205, 130) : Blend(RGB(255, 205, 130), kCard, 55);
-                Gdiplus::Pen netPen(Gdiplus::Color(on ? 235 : 130, GetRValue(nc), GetGValue(nc), GetBValue(nc)), static_cast<float>(S(2)));
-                netPen.SetDashStyle(Gdiplus::DashStyleDash);
-                gr.DrawLines(&netPen, net.data(), static_cast<INT>(net.size()));
-            }
-            gr.ResetClip();
-            Gdiplus::SolidBrush dot(Gdiplus::Color(255, GetRValue(lc), GetGValue(lc), GetBValue(lc)));
-            for (int b = 0; b < eq::kBands; ++b) {      // Punkte an den zehn Reglerfrequenzen
-                const double f = eq::kFreqs[b];
-                const float r = static_cast<float>(S(3));
-                gr.FillEllipse(&dot, xOf(f) - r, yOf(eq::ResponseDb(g.cfg, { f })[0]) - r, r * 2, r * 2);
-            }
-            if (g.mx >= pl.left && g.mx <= pl.right && g.my >= g.graph.top && g.my <= g.graph.bottom) {   // Anzeige unter der Maus
-                const double f = 20.0 * std::pow(10.0, (g.mx - pl.left) / pw * 3.0);
-                const double d = eq::ResponseDb(g.cfg, { f })[0];
-                Gdiplus::Pen cur(Gdiplus::Color(90, 255, 255, 255), 1.f);
-                gr.DrawLine(&cur, static_cast<float>(g.mx), static_cast<float>(pl.top), static_cast<float>(g.mx), static_cast<float>(pl.bottom));
-                const float r = static_cast<float>(S(5));
-                gr.FillEllipse(&dot, g.mx - r, yOf(d) - r, r * 2, r * 2);
-                DrawText2(dc, g.fBold, kText, { pl.right - S(220), pl.top + S(4), pl.right - S(8), pl.top + S(26) }, freqText(f) + L"   " + num(d, L"%+.1f") + L" dB", DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-            }
-
-            {   // Beschriftung im Diagramm: Legende links oben, rechts oben die Auto-Lautstaerke (wenn nicht gerade die Maus anzeigt)
-                if (netDiffers) DrawText2(dc, g.fSmall, RGB(255, 205, 130), { pl.left + S(8), pl.top + S(4), pl.left + S(250), pl.top + S(24) }, L"gestrichelt: tatsächlich (mit Vorverstärkung)", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                const bool hovering = g.mx >= pl.left && g.mx <= pl.right && g.my >= g.graph.top && g.my <= g.graph.bottom;
-                if (!hovering && g.cfg.autoGain && g.autoExtra > 0)
-                    DrawText2(dc, g.fSmall, kEq, { pl.right - S(130), pl.top + S(4), pl.right - S(8), pl.top + S(24) }, L"Auto +" + std::to_wstring(g.autoExtra) + L" dB", DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-            }
-
-            // Kurven-Infos
-            const int ix = g.info.left + S(20), vx = g.info.left + S(150);
-            const int rowH = S(26);
-            int ry = g.info.top + S(14);
-            auto row = [&](const wchar_t* label, const std::wstring& value) {
-                DrawText2(dc, g.fSmall, kTextDim, { ix, ry, vx, ry + rowH }, label, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                DrawText2(dc, g.fSmall, kText, { vx, ry, g.info.right - S(16), ry + rowH }, value, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-                ry += rowH;
-            };
-            row(L"Stärkste Anhebung", hi < 0.05 ? std::wstring(L"keine") : num(hi, L"%+.1f") + L" dB bei " + freqText(hiF));
-            row(L"Stärkste Absenkung", lo > -0.05 ? std::wstring(L"keine") : num(lo, L"%+.1f") + L" dB bei " + freqText(loF));
-            row(L"Vorverstärkung", std::to_wstring(eq::PreampDb(g.cfg)) + L" dB automatisch" + (g.autoExtra > 0 ? L", +" + std::to_wstring(g.autoExtra) + L" dB Auto" : std::wstring()) +
-                                   L", gesamt " + std::to_wstring(eq::TotalPreampDb(Effective())) + L" dB");
-            {   // Zusaetze: Filterzeilen, Impulsantwort, Balance, Mono in einer Zeile
-                std::wstring z;
-                auto add = [&](const std::wstring& t) { z += (z.empty() ? L"" : L"  ·  ") + t; };
-                if (!g.cfg.extra.empty()) add(std::to_wstring(g.cfg.extra.size()) + (g.cfg.extra.size() == 1 ? L" Filterzeile" : L" Filterzeilen"));
-                if (!g.cfg.irPath.empty()) add(L"Faltung");
-                if (g.cfg.balance != 0) add(std::wstring(g.cfg.balance < 0 ? L"Links +" : L"Rechts +") + std::to_wstring(std::abs(g.cfg.balance)));
-                if (g.cfg.mono) add(L"Mono");
-                if (g.cfg.delay != 0) add(L"Verzögerung " + DelayText(g.cfg.delay));
-                if (g.cfg.micMode != 0) add(L"Mikrofon-Filter");
-                row(L"Zusätze", z.empty() ? std::wstring(L"keine") : z);
-            }
-        }
-
         if (g.autoCard.right > g.autoCard.left) {   // Auto-Lautstaerke: Schalter mit Beschreibung und Live-Anzeige
             std::wstring desc;
             if (!g.cfg.autoGain) desc = L"Gleicht aus, wenn der Equalizer leiser macht (Beta)";
@@ -1244,15 +1120,15 @@ void Paint(HDC dc, const RECT& cr) {
 
         if (g.mix.right > g.mix.left) {   // Programme: Lautstaerke je Programm (Windows-Lautstaerkemixer)
             FillRound(dc, g.mix, S(16), kCard, kBorder);
-            DrawText2(dc, g.fHead, kText, { g.mix.left + S(20), g.mix.top + S(12), g.mix.left + S(240), g.mix.top + S(38) }, L"Programme");
+            DrawText2(dc, g.fHead, kText, { g.mix.left + S(22), g.mix.top + S(14), g.mix.left + S(240), g.mix.top + S(40) }, L"Programme");
             const int total = static_cast<int>(g.mixEntries.size());
             if (total == 0) {
-                DrawText2(dc, g.fSmall, kTextDim, { g.mix.left + S(20), g.mix.top + S(56), g.mix.right - S(20), g.mix.top + S(170) },
+                DrawText2(dc, g.fSmall, kTextDim, { g.mix.left + S(20), g.mix.top + S(56), g.mix.right - S(20), g.mix.bottom - S(44) },
                           L"Gerade gibt kein Programm Ton aus.\nSobald eines spielt, erscheint es hier mit eigenem Regler.", DT_CENTER | DT_VCENTER | DT_WORDBREAK);
             }
             Gdiplus::Graphics gr(dc);
             gr.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-            for (int i = 0; i < std::min(total, kMixRows); ++i) {
+            for (int i = 0; i < std::min(total, g.mixVisible); ++i) {
                 const mixer::Entry& e = g.mixEntries[static_cast<size_t>(i)];
                 const bool hotS = g.hover == H_MIXSLIDER + i || g.mixDrag == i, hotM = g.hover == H_MIXMUTE + i;
                 const COLORREF ac = e.muted ? Blend(kEq, kCard, 40) : kEq;
@@ -1272,8 +1148,8 @@ void Paint(HDC dc, const RECT& cr) {
                 FillRound(dc, mb, S(10), e.muted ? Blend(kCard, kOrange, 22) : (hotM ? kCardHover : Blend(kCard, kBackground, 25)), e.muted ? Blend(kBorder, kOrange, 70) : (hotM ? kBorderHot : kBorder));
                 DrawText2(dc, g.fSmall, e.muted ? kOrange : kText, mb, L"Stumm", DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
-            if (total > kMixRows)
-                DrawText2(dc, g.fSmall, kTextDim, { g.mix.right - S(160), g.mix.top + S(14), g.mix.right - S(20), g.mix.top + S(36) }, L"+ " + std::to_wstring(total - kMixRows) + L" weitere", DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            if (total > g.mixVisible)
+                DrawText2(dc, g.fSmall, kTextDim, { g.mix.right - S(160), g.mix.top + S(14), g.mix.right - S(20), g.mix.top + S(36) }, L"+ " + std::to_wstring(total - g.mixVisible) + L" weitere", DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             DrawText2(dc, g.fSmall, kTextDim, { g.mix.left + S(20), g.mix.bottom - S(30), g.mix.right - S(20), g.mix.bottom - S(8) },
                       L"Über 100 % geht nicht – stelle die anderen leiser.", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         }
@@ -1359,10 +1235,12 @@ void Paint(HDC dc, const RECT& cr) {
             DrawText2(dc, g.fBold, kText, g.btnReset, L"Alle auf 0", DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
-        DrawSwitchCard(dc, g.cardBass, L"Bass verstärken", L"Mehr Druck in den Tiefen", g.cfg.bass, g.hover == H_BASS);
-        DrawSwitchCard(dc, g.cardVoice, L"Sprache klarer", L"Stimmen deutlicher", g.cfg.voice, g.hover == H_VOICE);
-        DrawSwitchCard(dc, g.cardNight, L"Nachtmodus", L"Leiser für Nachbarn", g.cfg.night, g.hover == H_NIGHT);
-        DrawSwitchCard(dc, g.cardComp, L"Kompressor", (std::wstring(L"Gleicht laute und leise Stellen an (Filme, Nachtruhe). Stufe: ") + eq::CompName(g.cfg.comp) + L" – Klick wechselt").c_str(), g.cfg.comp > 0, g.hover == H_COMP);
+        DrawTile(dc, g.cardBass, L"Bass verstärken", L"Mehr Druck im Bass", g.cfg.bass, g.hover == H_BASS);
+        DrawTile(dc, g.cardVoice, L"Sprache klarer", L"Stimmen deutlicher", g.cfg.voice, g.hover == H_VOICE);
+        DrawTile(dc, g.cardNight, L"Nachtmodus", L"Leiser für Nachbarn", g.cfg.night, g.hover == H_NIGHT);
+        if (g.cardComp.right > g.cardComp.left)
+            DrawSwitchCard(dc, g.cardComp, L"Kompressor", g.cfg.comp > 0 ? (std::wstring(L"Stufe ") + eq::CompName(g.cfg.comp) + L" – Klick wechselt die Stufe (aus, sanft, normal, stark)").c_str()
+                                                                         : L"Gleicht laute und leise Stellen an – gut für Filme und die Nacht", g.cfg.comp > 0, g.hover == H_COMP);
 
         // Profile
         FillRound(dc, g.profCard, S(16), kCard, kBorder);
@@ -1397,21 +1275,11 @@ void Paint(HDC dc, const RECT& cr) {
                 DrawText2(dc, g.fBold, kEq, g.profNew, L"+ Neu", DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
         }
-        auto smallBtn = [&](const RECT& r, const std::wstring& t, int id, bool warn) {
-            const bool hot = g.hover == id;
-            FillRound(dc, r, S(12), hot ? kCardHover : Blend(kCard, kBackground, 25), warn ? kOrange : (hot ? kBorderHot : kBorder));
-            DrawText2(dc, g.fBold, warn ? kOrange : kText, r, t, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        };
-        smallBtn(g.btnBind, L"Binden …", H_BIND, false);
-        {   // "Klang ...": mit Akzentrahmen, solange Balance, Mono oder eine Impulsantwort wirkt
-            const bool active = g.cfg.balance != 0 || g.cfg.mono || g.cfg.delay != 0 || g.cfg.micMode != 0 || !g.cfg.irPath.empty();
-            const bool hot = g.hover == H_IMPORT;
-            FillRound(dc, g.btnImport, S(12), active ? Blend(kCard, kEq, 22) : (hot ? kCardHover : Blend(kCard, kBackground, 25)), active ? kEq : (hot ? kBorderHot : kBorder));
-            DrawText2(dc, g.fBold, kText, g.btnImport, L"Klang …", DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        {   // "Optionen": Binden, Klang, Teilen, AutoEq, Loeschen; mit Akzentrahmen, solange Balance, Mono oder eine Impulsantwort wirkt
+            const bool hot = g.hover == H_OPTIONS, active = SoundActive();
+            FillRound(dc, g.btnOptions, S(12), active ? Blend(kCard, kEq, 22) : (hot ? kCardHover : Blend(kCard, kBackground, 25)), active ? kEq : (hot ? kBorderHot : kBorder));
+            DrawText2(dc, g.fBold, kText, g.btnOptions, L"Optionen ▾", DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
-        smallBtn(g.btnShare, L"Teilen …", H_SHARE, false);
-        if (g.btnAutoEq.right > g.btnAutoEq.left) smallBtn(g.btnAutoEq, L"AutoEq", H_AUTOEQ, false);
-        smallBtn(g.btnDel, g.delArmed ? L"Wirklich?" : L"Löschen", H_PROFDEL, g.delArmed);
         DrawButton(dc, g.confBtn, L"Geräte auswählen", false, g.hover == H_CONFIGURATOR, g.press == H_CONFIGURATOR && g.hover == H_CONFIGURATOR);
         {
             auto pill = [&](const RECT& r, const std::wstring& t, bool on2, int id) {
@@ -1548,6 +1416,11 @@ void PaintStage(HDC dc) {
         gr.FillEllipse(&kb, kx - kr, ty - kr, 2 * kr, 2 * kr);
     }
     if (g.stagePrev.right > g.stagePrev.left) DrawStageView(dc, g.stagePrev, st, st.on);
+    if (g.cardCross.right > g.cardCross.left) {
+        std::wstring d = g.cfg.cross > 0 ? std::wstring(L"Stufe ") + eq::CrossName(g.cfg.cross) + L" – Klick wechselt" + (eq::StageActive(st) ? L" (pausiert, solange der Raumklang an ist)" : L"")
+                                         : std::wstring(L"Einfacher Kopfhörer-Crossfeed ohne Raumklang: natürlicher, weniger ermüdend");
+        DrawSwitchCard(dc, g.cardCross, L"Crossfeed", d.c_str(), g.cfg.cross > 0, g.hover == H_CROSS);
+    }
     if (st.on) {
         const bool hot = g.hover == H_ABSTAGE, act = g.abStage;
         FillRound(dc, g.stageAB, S(12), act ? Blend(kCard, kOrange, 22) : (hot ? kCardHover : Blend(kCard, kBackground, 25)), act ? kOrange : (hot ? kBorderHot : kBorder));
@@ -1573,13 +1446,13 @@ int HitTest(POINT p) {
         if (PtInRect(&g.stageTest, p)) return H_STAGETEST;
         if (PtInRect(&g.stageHead, p)) return H_STAGEHEAD;
         if (PtInRect(&g.stageSurr, p)) return H_STAGESURR;
+        if (PtInRect(&g.cardCross, p)) return H_CROSS;
         for (int i = 0; i < eq::kRoomCount; ++i) if (PtInRect(&g.roomChip[i], p)) return H_ROOM + i;
         for (int i = 0; i < kStageSliders; ++i) if (PtInRect(&g.sliderRect[i], p)) return H_SLIDER + i;
         return H_NONE;
     }
     for (int i = 0; i < eq::PresetCount() && i < 8; ++i) if (PtInRect(&g.presetRect[i], p)) return H_PRESET + i;
     if (PtInRect(&g.btnReset, p)) return H_RESET;
-    if (PtInRect(&g.specBtn, p)) return H_SPECTRUM;
     if (PtInRect(&g.btnAB, p)) return H_AB;
     if (PtInRect(&g.autoCard, p)) return H_AUTOGAIN;
     if (PtInRect(&g.btnAutoEq, p)) return H_AUTOEQ;
@@ -1599,10 +1472,7 @@ int HitTest(POINT p) {
         for (int i = 0; i < static_cast<int>(g.profiles.size()) && i < eq::kMaxProfiles; ++i) if (PtInRect(&g.profChip[i], p)) return H_PROFILE + i;
         if (g.profNew.right > g.profNew.left && PtInRect(&g.profNew, p)) return H_PROFNEW;
     }
-    if (PtInRect(&g.btnBind, p)) return H_BIND;
-    if (PtInRect(&g.btnImport, p)) return H_IMPORT;
-    if (PtInRect(&g.btnShare, p)) return H_SHARE;
-    if (PtInRect(&g.btnDel, p)) return H_PROFDEL;
+    if (PtInRect(&g.btnOptions, p)) return H_OPTIONS;
     return H_NONE;
 }
 
@@ -1676,10 +1546,10 @@ void Activate(int id) {
         if (!g.cfg.autoGain) { g.autoExtra = 0; g.autoCtl.Reset(); }
         Changed();
     }
-    else if (id == H_SPECTRUM) { g.cfg.spectrum = !g.cfg.spectrum; Changed(); }
     else if (id == H_BASS) { g.cfg.bass = !g.cfg.bass; Changed(); }
     else if (id == H_VOICE) { g.cfg.voice = !g.cfg.voice; Changed(); }
     else if (id == H_NIGHT) { g.cfg.night = !g.cfg.night; Changed(); }
+    else if (id == H_CROSS) { g.cfg.cross = (eq::ClampCross(g.cfg.cross) + 1) % 4; Changed(); }
     else if (id == H_COMP) { g.cfg.comp = (eq::ClampComp(g.cfg.comp) + 1) % 4; Changed(); }
     else if (id == H_RESET) { for (int b = 0; b < eq::kBands; ++b) g.cfg.gains[b] = 0; g.cfg.preamp = 0; Changed(); SetStatus(L"Alle Regler auf 0 gesetzt", kTextDim); }
     else if (id >= H_PRESET && id < H_PRESET + eq::PresetCount()) {
@@ -1703,6 +1573,7 @@ void Activate(int id) {
         Layout();
     }
     else if (id == H_PROFNEW) BeginNewProfile();
+    else if (id == H_OPTIONS) OptionsMenu();
     else if (id == H_BIND) BindMenu();
     else if (id == H_IMPORT) SoundMenu();
     else if (id == H_SHARE) ShareMenu();
@@ -1759,11 +1630,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEMOVE: {
         if (!g.tracking) { TRACKMOUSEEVENT t{ sizeof(t), TME_LEAVE, hwnd, 0 }; TrackMouseEvent(&t); g.tracking = true; }
         const POINT p{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
-        {   // Diagramm: Anzeige folgt der Maus
-            const bool was = g.mx >= 0, now = g.graph.right > g.graph.left && PtInRect(&g.graph, p);
-            g.mx = now ? p.x : -1; g.my = now ? p.y : -1;
-            if (was || now) InvalidateRect(hwnd, &g.graph, FALSE);
-        }
         if (g.stageDrag >= 0) { SetStageSlider(g.stageDrag, p.x); return 0; }
         if (g.mixDrag >= 0) { SetMixVolume(g.mixDrag, MixFromX(g.mixDrag, p.x)); return 0; }
         if (g.drag >= 0) { SetBand(g.drag, YToGain(p.y)); return 0; }
@@ -1822,10 +1688,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kTimerApply) ApplyNow();
         else if (wp == kTimerDevice) PollDevice();
         else if (wp == kTimerSpectrum) {   // Mitschnitt nur, solange das Fenster mit Diagramm sichtbar ist; sonst Geraet freigeben
-            const bool wantView = g.cfg.spectrum && g.graph.right > g.graph.left && IsWindowVisible(hwnd) && !IsIconic(hwnd);
+            const bool wantView = false;   // das Diagramm mit Spektrum gibt es nicht mehr; der Mitschnitt laeuft nur noch fuer die Auto-Lautstaerke
             const bool wantAuto = g.cfg.autoGain && g.cfg.enabled && !g.installDir.empty();
             if (wantView || wantAuto) spectrum::Start(); else if (spectrum::Running()) spectrum::Stop();
-            if (wantView) InvalidateRect(hwnd, &g.graph, FALSE);
             if (wantAuto) {
                 const spectrum::Snapshot s = spectrum::Get();
                 if (s.running && !g.abBypass) {
