@@ -10,9 +10,9 @@
 
 namespace conv {
 
-enum class Kind { Unknown, Image, Media };
-enum class ImageFmt { Png, Jpeg, Webp, Bmp, Heic, Gif, Pdf };   // Pdf: nur ueber ConvertImagesToPdf (mehrere Bilder in ein PDF)
-enum class AudioFmt { Mp3, M4a, Wav, Mp4, Mkv, Flac };   // Mp4/Mkv = Video (H.264 + AAC); Audio-Dateien werden dabei zu M4A (EffectiveFmt); Flac = verlustfrei
+enum class Kind { Unknown, Image, Media, Pdf };   // Pdf: Eingabe, deren Seiten als Bilder gespeichert werden
+enum class ImageFmt { Png, Jpeg, Webp, Bmp, Heic, Gif, Pdf, Tiff, Ico };   // Pdf: nur ueber ConvertImagesToPdf (mehrere Bilder in ein PDF); Ico: Programmsymbol mit mehreren Groessen
+enum class AudioFmt { Mp3, M4a, Wav, Mp4, Mkv, Flac, Wma, Aac };   // Mp4/Mkv = Video (H.264 + AAC); Audio-Dateien werden dabei zu M4A (EffectiveFmt); Flac = verlustfrei; Wma = Windows Media Audio; Aac = reines AAC (ADTS)
 
 Kind KindOfFile(const std::wstring& path);                  // nach Endung
 const wchar_t* ImageExt(ImageFmt f);                        // "png", "jpg", ...
@@ -58,6 +58,13 @@ bool ConvertImage(const std::wstring& src, const std::wstring& dst, ImageFmt fmt
 // progress(0..100) zaehlt die Bilder. Bei einem Fehler steht der Dateiname des Bildes im Fehlertext; dst wird dann nicht angelegt.
 bool ConvertImagesToPdf(const std::vector<std::wstring>& srcs, const std::wstring& dst, int quality, int maxEdge, const std::atomic<bool>& cancel,
                         const std::function<void(int)>& progress, std::wstring* err);
+
+// PDF-Seiten als Bilder speichern: jede Seite wird mit 200 dpi gezeichnet (laengste Kante hoechstens 8000 Pixel) und wie bei ConvertImage in fmt
+// geschrieben (quality, maxEdge, maxBytes wie dort). Den Zielpfad je Seite liefert targetFor(seite ab 0, anzahl). pages = Zahl der Seiten, firstOut = erste Datei.
+// Schlaegt eine Seite fehl (oder wird abgebrochen: err == L"Abgebrochen"), werden die schon geschriebenen Seiten wieder geloescht.
+bool ConvertPdfToImages(const std::wstring& src, ImageFmt fmt, int quality, int maxEdge, long long maxBytes, const std::atomic<bool>& cancel,
+                        const std::function<void(int)>& progress, const std::function<std::wstring(int page, int count)>& targetFor,
+                        std::wstring* err, int* pages, std::wstring* firstOut);
 
 // Audio konvertieren oder aus einem Video extrahieren. progress(0..100) wird aus dem Worker-Thread gerufen.
 // cancel wird laufend geprueft; bei Abbruch liefert die Funktion false mit err == L"Abgebrochen" und loescht die Zieldatei.

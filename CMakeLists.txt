@@ -7,7 +7,7 @@ set(PHOTO_VER "0.8.0")
 set(DOCS_VER "0.18.0")
 set(VAULT_VER "0.7.1")
 set(OFFICE_VER "0.9.1")
-set(QUICKCONVERT_VER "0.4.3")
+set(QUICKCONVERT_VER "0.5.0")
 set(BOOST_VER "0.14.0")
 set(CLIP_VER "0.7.2")
 set(EQUALIZER_VER "0.30.0")
@@ -214,6 +214,7 @@ target_link_libraries(DuncansOffice PRIVATE gdiplus user32 gdi32 comdlg32 comctl
 add_executable(DuncansQuickConvert WIN32
     quickconvert/main.cpp
     quickconvert/Convert.cpp
+    quickconvert/Render.cpp
     resources/quickconvert.rc
 )
 target_compile_definitions(DuncansQuickConvert PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00
@@ -226,7 +227,10 @@ else()
     target_compile_options(DuncansQuickConvert PRIVATE -Wall -Wextra -Wno-missing-field-initializers -Wno-cast-function-type -Os -ffunction-sections -fdata-sections)
     target_link_options(DuncansQuickConvert PRIVATE -municode -mwindows -static -s -Wl,--gc-sections)
 endif()
-target_link_libraries(DuncansQuickConvert PRIVATE gdiplus windowscodecs mfplat mfreadwrite mfuuid ole32 oleaut32 shell32 uuid dwmapi user32 gdi32 propsys)
+target_link_libraries(DuncansQuickConvert PRIVATE gdiplus windowscodecs mf mfplat mfreadwrite mfuuid ole32 oleaut32 shell32 uuid dwmapi user32 gdi32 propsys shlwapi d2d1 d3d11 dxgi)
+if(MSVC)
+    target_link_libraries(DuncansQuickConvert PRIVATE windowsapp)    # PDF-Seiten zeichnen (Windows.Data.Pdf, C++/WinRT)
+endif()
 
 # ---- Duncan's Boost: Zock-Modus (Win32 + GDI, keine Administratorrechte; Logik in boost/BoostLogic) ----
 add_executable(DuncansBoost WIN32

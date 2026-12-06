@@ -1,5 +1,5 @@
 // Test der QuickConvert-Engine (WIC + Media Foundation). Nur Windows.
-// g++ -std=c++17 -DUNICODE -D_UNICODE -I.. ConvertTest.cpp ../Convert.cpp -lwindowscodecs -lmfplat -lmfreadwrite -lmfuuid -lole32 -loleaut32 -luuid
+// g++ -std=c++17 -DUNICODE -D_UNICODE -I.. ConvertTest.cpp ../Convert.cpp ../Render.cpp -lmf -lwindowscodecs -lmfplat -lmfreadwrite -lmfuuid -lole32 -loleaut32 -luuid
 #include <windows.h>
 #include <mfapi.h>
 #include <mfidl.h>

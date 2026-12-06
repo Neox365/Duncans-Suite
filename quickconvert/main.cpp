@@ -23,7 +23,7 @@
 #include "../common/AboutCardGdi.h"
 
 #ifndef APP_VERSION
-#define APP_VERSION L"0.4.3"
+#define APP_VERSION L"0.5.0"
 #endif
 
 namespace {
@@ -42,14 +42,14 @@ constexpr COLORREF kOnAccent = RGB(0x1E, 0x1E, 0x2E);
 
 enum : int {
     IDC_ADD = 100, IDC_OUT = 101, IDC_CLEAR = 102, IDC_GO = 103, IDC_OPEN = 104,
-    IDC_IMG0 = 110,   // 110..116: PNG, JPG, WEBP, BMP, HEIC, GIF, PDF
-    IDC_AUD0 = 120,   // 120..124: MP3, M4A, WAV, MP4, MKV
+    IDC_IMG0 = 110,   // 110..118: PNG, JPG, WEBP, BMP, HEIC, GIF, PDF, TIFF, ICO
+    IDC_AUD0 = 120,   // 120..127: MP3, M4A, WAV, MP4, MKV, FLAC, WMA, AAC
     IDC_SZ0 = 130,    // 130..134: Bildgroesse Original, 2560, 1920, 1280, 800
     IDC_MAX0 = 140,   // 140..144: Zielgroesse aus, 10, 16, 25, 50 MB
     IDM_OUT_PICK = 200, IDM_OUT_SAME = 201, IDM_OUT_SHOW = 202,
     IDM_OUT_RECENT0 = 210,   // 210..214: zuletzt benutzte Zielordner
 };
-constexpr int kImgCount = 7, kAudCount = 6, kMaxRecent = 5, kSizeCount = 5, kLimitCount = 5;
+constexpr int kImgCount = 9, kAudCount = 8, kMaxRecent = 5, kSizeCount = 5, kLimitCount = 5;
 constexpr long long kLimitMb[kLimitCount] = {0, 10, 16, 25, 50};   // Zielgroesse in MB, 0 = keine Grenze
 constexpr const wchar_t* kLimitNames[kLimitCount] = {L"Aus", L"10 MB", L"16 MB", L"25 MB", L"50 MB"};
 constexpr int kSizeVals[kSizeCount] = {0, 2560, 1920, 1280, 800};   // laengste Kante in Pixel, 0 = Original
@@ -57,10 +57,10 @@ constexpr const wchar_t* kSizeNames[kSizeCount] = {L"Original", L"2560", L"1920"
 constexpr UINT WM_APP_UPDATE = WM_APP + 1;   // ein Eintrag hat sich geaendert
 constexpr UINT WM_APP_DONE = WM_APP + 2;     // alle Worker sind fertig
 
-constexpr conv::ImageFmt kImgFmts[kImgCount] = {conv::ImageFmt::Png, conv::ImageFmt::Jpeg, conv::ImageFmt::Webp, conv::ImageFmt::Bmp, conv::ImageFmt::Heic, conv::ImageFmt::Gif, conv::ImageFmt::Pdf};
-constexpr const wchar_t* kImgNames[kImgCount] = {L"PNG", L"JPG", L"WEBP", L"BMP", L"HEIC", L"GIF", L"PDF"};
-constexpr conv::AudioFmt kAudFmts[kAudCount] = {conv::AudioFmt::Mp3, conv::AudioFmt::M4a, conv::AudioFmt::Wav, conv::AudioFmt::Mp4, conv::AudioFmt::Mkv, conv::AudioFmt::Flac};
-constexpr const wchar_t* kAudNames[kAudCount] = {L"MP3", L"M4A", L"WAV", L"MP4", L"MKV", L"FLAC"};
+constexpr conv::ImageFmt kImgFmts[kImgCount] = {conv::ImageFmt::Png, conv::ImageFmt::Jpeg, conv::ImageFmt::Webp, conv::ImageFmt::Bmp, conv::ImageFmt::Heic, conv::ImageFmt::Gif, conv::ImageFmt::Pdf, conv::ImageFmt::Tiff, conv::ImageFmt::Ico};
+constexpr const wchar_t* kImgNames[kImgCount] = {L"PNG", L"JPG", L"WEBP", L"BMP", L"HEIC", L"GIF", L"PDF", L"TIFF", L"ICO"};
+constexpr conv::AudioFmt kAudFmts[kAudCount] = {conv::AudioFmt::Mp3, conv::AudioFmt::M4a, conv::AudioFmt::Wav, conv::AudioFmt::Mp4, conv::AudioFmt::Mkv, conv::AudioFmt::Flac, conv::AudioFmt::Wma, conv::AudioFmt::Aac};
+constexpr const wchar_t* kAudNames[kAudCount] = {L"MP3", L"M4A", L"WAV", L"MP4", L"MKV", L"FLAC", L"WMA", L"AAC"};
 
 const wchar_t* AudName(conv::AudioFmt f) {
     for (int i = 0; i < kAudCount; ++i)
@@ -237,7 +237,7 @@ void AddPaths(const std::vector<std::wstring>& paths) {
 }
 
 std::wstring TargetLabel(const Item& it) {
-    return it.kind == conv::Kind::Image ? kImgNames[g.imgSel] : AudName(conv::EffectiveFmt(it.path, kAudFmts[g.audSel]));
+    return it.kind == conv::Kind::Image || it.kind == conv::Kind::Pdf ? kImgNames[g.imgSel] : AudName(conv::EffectiveFmt(it.path, kAudFmts[g.audSel]));
 }
 
 // Zielordner setzen und an die Spitze der Zuletzt-Liste stellen
@@ -292,8 +292,8 @@ void Worker(HWND hwnd, std::shared_ptr<Settings> s) {
             if (g.cancel.load()) { it.state = State::Failed; it.text = L"Abgebrochen"; PostMessageW(hwnd, WM_APP_UPDATE, i, 0); continue; }
             src = it.path;
             kind = it.kind;
-            const std::wstring ext = kind == conv::Kind::Image ? conv::ImageExt(s->img) : conv::AudioExt(conv::EffectiveFmt(src, s->aud));
-            target = UniqueTarget(s->outDir.empty() ? DirOf(src) : s->outDir, StemOf(FileName(src)), ext, src);
+            const std::wstring ext = kind == conv::Kind::Image || kind == conv::Kind::Pdf ? conv::ImageExt(s->img) : conv::AudioExt(conv::EffectiveFmt(src, s->aud));
+            if (kind != conv::Kind::Pdf) target = UniqueTarget(s->outDir.empty() ? DirOf(src) : s->outDir, StemOf(FileName(src)), ext, src);   // PDF: ein Ziel je Seite, siehe unten
             it.state = State::Running;
             it.pct = 0;
             it.text.clear();
@@ -335,6 +335,31 @@ void Worker(HWND hwnd, std::shared_ptr<Settings> s) {
                 }
             }
             for (size_t k : pdfIdx) PostMessageW(hwnd, WM_APP_UPDATE, k, 0);
+            continue;
+        }
+        if (kind == conv::Kind::Pdf) {      // PDF-Seiten als Bilder: eine Datei je Seite ("Name - Seite 1.png"), bei nur einer Seite ohne Zusatz
+            int pages = 0;
+            std::wstring first;
+            const std::wstring dir = s->outDir.empty() ? DirOf(src) : s->outDir, ext2 = conv::ImageExt(s->img);
+            ok = conv::ConvertPdfToImages(src, s->img, s->quality, s->maxEdge, s->maxBytes, g.cancel, [hwnd, i](int pct) {
+                {
+                    std::lock_guard<std::mutex> lk(g.mu);
+                    g.items[i].pct = pct;
+                }
+                PostMessageW(hwnd, WM_APP_UPDATE, i, 0);
+            }, [&](int page, int count) {
+                std::lock_guard<std::mutex> lk(g.mu);
+                return UniqueTarget(dir, StemOf(FileName(src)) + (count > 1 ? L" - Seite " + std::to_wstring(page + 1) : std::wstring()), ext2, src);
+            }, &err, &pages, &first);
+            {
+                std::lock_guard<std::mutex> lk(g.mu);
+                Item& it = g.items[i];
+                it.state = ok ? State::Done : State::Failed;
+                it.pct = ok ? 100 : it.pct;
+                it.text = ok ? (pages > 1 ? std::to_wstring(pages) + L" Seiten: " + FileName(first) + L" …" : FileName(first)) : err;
+                it.outPath = ok ? first : std::wstring();
+            }
+            PostMessageW(hwnd, WM_APP_UPDATE, i, 0);
             continue;
         }
         if (kind == conv::Kind::Image) {
@@ -401,7 +426,7 @@ void PickFiles() {
     dlg->GetOptions(&opt);
     dlg->SetOptions(opt | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM);
     const COMDLG_FILTERSPEC filters[] = {
-        {L"Alle unterstützten Dateien", L"*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.heic;*.heif;*.jxr;*.ico;"
+        {L"Alle unterstützten Dateien", L"*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.heic;*.heif;*.jxr;*.ico;*.svg;*.pdf;"
                                         L"*.mp3;*.wav;*.m4a;*.aac;*.wma;*.flac;*.mp4;*.m4v;*.mov;*.wmv;*.avi;*.mkv;*.webm;*.mpg;*.mpeg;*.3gp"},
         {L"Alle Dateien", L"*.*"}};
     dlg->SetFileTypes(2, filters);
@@ -475,9 +500,11 @@ void Relayout() {
     const int colW = g.S(190), colX = w - m - colW;
 
     int x = m + g.S(120);
-    for (int i = 0; i < kImgCount; ++i, x += g.S(60)) MoveWindow(g.chipImg[i], x, y0, g.S(54), g.S(30), TRUE);   // sieben Chips, schmaler als die anderen Zeilen
+    const int chipRoom = colX - g.S(16) - x;                                                       // Platz bis zur rechten Spalte: bei schmalem Fenster werden die Chips schmaler
+    const int imgStep = std::min(g.S(60), chipRoom / kImgCount), audStep = std::min(g.S(66), chipRoom / kAudCount);
+    for (int i = 0; i < kImgCount; ++i, x += imgStep) MoveWindow(g.chipImg[i], x, y0, imgStep - g.S(5), g.S(30), TRUE);
     x = m + g.S(120);
-    for (int i = 0; i < kAudCount; ++i, x += g.S(66)) MoveWindow(g.chipAud[i], x, y0 + g.S(40), g.S(60), g.S(30), TRUE);
+    for (int i = 0; i < kAudCount; ++i, x += audStep) MoveWindow(g.chipAud[i], x, y0 + g.S(40), audStep - g.S(5), g.S(30), TRUE);
     x = m + g.S(120);
     for (int i = 0; i < kSizeCount; ++i, x += g.S(72)) MoveWindow(g.chipSize[i], x, y0 + g.S(80), g.S(64), g.S(30), TRUE);
     x = m + g.S(120);
@@ -543,7 +570,7 @@ void PaintDropZone(HDC dc) {
             std::wstring status;
             COLORREF sc = kDim;
             switch (it.state) {
-                case State::Waiting: status = (it.kind == conv::Kind::Image ? L"Bild" : L"Audio/Video") + std::wstring(L" · wartet"); break;
+                case State::Waiting: status = (it.kind == conv::Kind::Image ? L"Bild" : it.kind == conv::Kind::Pdf ? L"PDF" : L"Audio/Video") + std::wstring(L" · wartet"); break;
                 case State::Running: status = it.kind == conv::Kind::Media ? std::to_wstring(it.pct) + L" %" : L"Wird konvertiert …"; sc = kAccent; break;
                 case State::Done: status = L"Fertig → " + it.text; sc = kGreen; break;
                 case State::Failed: status = it.text; sc = kRed; break;
@@ -796,7 +823,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_GETMINMAXINFO: {
         auto* mm = reinterpret_cast<MINMAXINFO*>(lp);
-        mm->ptMinTrackSize = {g.S(760), g.S(650)};
+        mm->ptMinTrackSize = {g.S(820), g.S(650)};
         return 0;
     }
     case WM_DPICHANGED: {
