@@ -28,6 +28,7 @@ struct Settings {
     int  gains[kBands] = {};    // dB je Band
     bool bass = false;          // zusaetzlicher Bass-Schub
     bool voice = false;         // Sprache klarer
+    bool night = false;         // Nachtmodus: Tiefen und harte Hoehen runter, Sprache etwas hoch (leiser fuer Nachbarn, Dialoge verstaendlich)
     int  preamp = 0;            // Vorverstaerkung in dB (-12 ... +12), kommt zur automatischen Absenkung dazu
     bool hotkeys = true;        // globale Tastenkuerzel: Strg+Alt+F9 an/aus, F10 naechstes, F8 voriges Profil
     bool autoGain = false;      // Auto-Lautstaerke (Beta): Vorverstaerkung passt sich der Musik an
