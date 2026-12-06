@@ -20,6 +20,7 @@ struct Options {
     int seconds = 30;            // so viel Rueckblick soll im Clip stecken (mindestens; der Clip ist bis zu einem Abschnitt laenger)
     int fps = 30;
     int segmentSeconds = 10;     // Laenge eines Abschnitts
+    int bitratePercent = 100;    // Anteil an der automatischen Bitrate (nur wenn bitrateKbps = 0)
     int bitrateKbps = 0;         // 0 = automatisch nach Bildgroesse
     bool gpu = true;             // Bilder auf der Grafikkarte lassen (kein Umweg ueber den Prozessor); false oder bei Fehlern: alter Weg ueber den Arbeitsspeicher
     int audio = 0;               // Ton: 0 aus, 1 Systemton (alles, was der PC abspielt), 2 Systemton + Mikrofon

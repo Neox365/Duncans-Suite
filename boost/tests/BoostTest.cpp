@@ -237,6 +237,8 @@ static void ClipTests() {
     CHECK(ClampClipSeconds(30) == 30 && ClampClipSeconds(15) == 15 && ClampClipSeconds(60) == 60);
     CHECK(ClampClipSeconds(0) == 15 && ClampClipSeconds(100) == 60 && ClampClipSeconds(40) == 30 && ClampClipSeconds(-5) == 15 && ClampClipSeconds(46) == 60);
     CHECK(NextClipSeconds(15) == 30 && NextClipSeconds(30) == 60 && NextClipSeconds(60) == 15 && NextClipSeconds(7) == 30);
+    CHECK(ClampClipQuality(-1) == 1 && ClampClipQuality(0) == 0 && ClampClipQuality(2) == 2 && ClampClipQuality(3) == 1);
+    { int f = 0, b = 0; ClipQualityParams(2, f, b); CHECK(f == 60 && b == 100); ClipQualityParams(0, f, b); CHECK(f == 30 && b == 50); }
     const std::vector<std::wstring> games = { L"game.exe" };
     CHECK(ClipShouldRecord({}, L"chrome.exe") && ClipShouldRecord({}, L""));                 // kein Spiel angehakt: immer
     CHECK(ClipShouldRecord(games, L"game.exe") && !ClipShouldRecord(games, L"chrome.exe") && !ClipShouldRecord(games, L""));

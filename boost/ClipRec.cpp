@@ -483,7 +483,7 @@ struct Recorder::Impl {
         const LONGLONG frameDur = kSecond / fps;
         int kbps = 0;
         if (ok) {
-            kbps = o.bitrateKbps > 0 ? o.bitrateKbps : AutoBitrateKbps(static_cast<int>(width), static_cast<int>(height), fps);
+            kbps = o.bitrateKbps > 0 ? o.bitrateKbps : std::max(1500, AutoBitrateKbps(static_cast<int>(width), static_cast<int>(height), fps) * std::clamp(o.bitratePercent, 20, 200) / 100);
             SegmentWriter probe;
             const std::wstring pp = SegPath();
             if (o.gpu && InitGpuManager()) {                                        // erst der Grafikkarten-Weg; klappt der Kodierer so nicht, bleibt der alte Weg

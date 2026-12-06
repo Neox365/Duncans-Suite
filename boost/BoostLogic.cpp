@@ -374,6 +374,21 @@ const wchar_t* ClipAudioName(int a)
     return n[ClampClipAudio(a)];
 }
 
+int ClampClipQuality(int q) { return q < 0 || q > 2 ? 1 : q; }
+
+const wchar_t* ClipQualityName(int q)
+{
+    static const wchar_t* const n[3] = { L"Sparsam (30 Bilder/s, kleine Dateien)", L"Normal (30 Bilder/s)", L"Hoch (60 Bilder/s)" };
+    return n[ClampClipQuality(q)];
+}
+
+void ClipQualityParams(int q, int& fps, int& bitratePercent)
+{
+    q = ClampClipQuality(q);
+    fps = q == 2 ? 60 : 30;
+    bitratePercent = q == 0 ? 50 : 100;
+}
+
 int ClampClipSeconds(int s)
 {
     int best = kClipLengths[1];
@@ -417,6 +432,7 @@ Settings LoadSettings() {
     s.crossSize = static_cast<int>(wcstol(ReadIni(f, L"Settings", L"CrossSize", L"1").c_str(), nullptr, 10));
     s.optClip = ReadIni(f, L"Settings", L"Clip", L"0") == L"1";
     s.clipSeconds = ClampClipSeconds(static_cast<int>(wcstol(ReadIni(f, L"Settings", L"ClipSeconds", L"30").c_str(), nullptr, 10)));
+    s.clipQuality = ClampClipQuality(static_cast<int>(wcstol(ReadIni(f, L"Settings", L"ClipQuality", L"1").c_str(), nullptr, 10)));
     s.clipAudio = ClampClipAudio(static_cast<int>(wcstol(ReadIni(f, L"Settings", L"ClipAudio", L"0").c_str(), nullptr, 10)));
     s.optOverlay = ReadIni(f, L"Settings", L"Overlay", L"0") == L"1";
     s.overlayCorner = static_cast<int>(wcstol(ReadIni(f, L"Settings", L"OverlayCorner", L"1").c_str(), nullptr, 10));
@@ -442,6 +458,7 @@ bool SaveSettings(const Settings& s) {
     ok &= WriteIni(f, L"Settings", L"CrossSize", std::to_wstring(s.crossSize));
     ok &= WriteIni(f, L"Settings", L"Clip", s.optClip ? L"1" : L"0");
     ok &= WriteIni(f, L"Settings", L"ClipSeconds", std::to_wstring(ClampClipSeconds(s.clipSeconds)));
+    ok &= WriteIni(f, L"Settings", L"ClipQuality", std::to_wstring(ClampClipQuality(s.clipQuality)));
     ok &= WriteIni(f, L"Settings", L"ClipAudio", std::to_wstring(ClampClipAudio(s.clipAudio)));
     ok &= WriteIni(f, L"Settings", L"Overlay", s.optOverlay ? L"1" : L"0");
     ok &= WriteIni(f, L"Settings", L"OverlayCorner", std::to_wstring(s.overlayCorner < 0 || s.overlayCorner > 3 ? 1 : s.overlayCorner));
