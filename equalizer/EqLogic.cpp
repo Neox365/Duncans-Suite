@@ -178,6 +178,8 @@ int PreampDb(const Settings& s)
         peak += 4;
     if (s.voice)
         peak += 3;
+    if (s.night)
+        peak += 2;
     return -std::min(peak, 18);
 }
 
@@ -344,7 +346,7 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
     const int delay = std::clamp(s.delay, -kMaxDelay, kMaxDelay);
     const bool useIr = !irFile.empty() && IsSafeConfigPath(irFile);
     const bool useStage = !stageFile.empty() && IsSafeConfigPath(stageFile) && StageActive(s.stage);
-    if (!anyBand && !s.bass && !s.voice && s.extra.empty() && s.preamp == 0 && balance == 0 && delay == 0 && !s.mono && !useIr && !useStage)
+    if (!anyBand && !s.bass && !s.voice && !s.night && s.extra.empty() && s.preamp == 0 && balance == 0 && delay == 0 && !s.mono && !useIr && !useStage)
         return t + "# Alle Regler stehen auf 0\r\n";
     if (TotalPreampDb(s) != 0)
         t += "Preamp: " + Num(TotalPreampDb(s)) + " dB\r\n";
@@ -365,6 +367,12 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
     {
         t += "Filter: ON PK Fc 250 Hz Gain -2 dB Q 1.0\r\n";
         t += "Filter: ON PK Fc 3000 Hz Gain 3 dB Q 1.0\r\n";
+    }
+    if (s.night)
+    {
+        t += "Filter: ON LSC Fc 150 Hz Gain -6 dB\r\n";            // Tiefen runter: Bass dringt durch Waende
+        t += "Filter: ON PK Fc 2800 Hz Gain 2 dB Q 1.0\r\n";       // Sprache etwas hoch
+        t += "Filter: ON HSC Fc 7000 Hz Gain -3 dB\r\n";           // harte Hoehen (Knall, Zischen) daempfen
     }
     size_t n = 0;
     for (const std::string& line : s.extra)      // nur Zeilen, die wie eingelesene Filterzeilen aussehen (Schutz vor "Include:", "VSTPlugin:" usw.)
@@ -453,7 +461,7 @@ std::wstring SettingsPath()
 bool SaveSettings(const Settings& s, const std::wstring& path)
 {
     std::string t = std::string("enabled=") + (s.enabled ? "1" : "0") + "\r\nkeeprunning=" + (s.keepRunning ? "1" : "0") + "\r\nhotkeys=" + (s.hotkeys ? "1" : "0") + "\r\nspectrum=" + (s.spectrum ? "1" : "0") + "\r\nautogain=" + (s.autoGain ? "1" : "0") + "\r\nbass=" + (s.bass ? "1" : "0") +
-                    "\r\nvoice=" + (s.voice ? "1" : "0") + "\r\nbalance=" + Num(std::clamp(s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(s.delay, -kMaxDelay, kMaxDelay)) + "\r\nmic=" + Num(s.micMode) + "\r\nmicdevice=" + ToUtf8(s.micDevice) + "\r\nir=" + ToUtf8(s.irPath) + "\r\nstage=" + StageText(s.stage) + "\r\ngains=";
+                    "\r\nvoice=" + (s.voice ? "1" : "0") + "\r\nnight=" + (s.night ? "1" : "0") + "\r\nbalance=" + Num(std::clamp(s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(s.delay, -kMaxDelay, kMaxDelay)) + "\r\nmic=" + Num(s.micMode) + "\r\nmicdevice=" + ToUtf8(s.micDevice) + "\r\nir=" + ToUtf8(s.irPath) + "\r\nstage=" + StageText(s.stage) + "\r\ngains=";
     for (int b = 0; b < kBands; ++b)
         t += (b ? "," : "") + Num(ClampGain(s.gains[b]));
     t += "\r\n";
@@ -485,6 +493,7 @@ bool LoadSettings(Settings& s, const std::wstring& path)
         else if (key == "autogain") s.autoGain = val == "1";
         else if (key == "bass") s.bass = val == "1";
         else if (key == "voice") s.voice = val == "1";
+        else if (key == "night") s.night = val == "1";
         else if (key == "balance") s.balance = std::clamp(std::atoi(val.c_str()), -kMaxBalance, kMaxBalance);
         else if (key == "mono") s.mono = val == "1";
         else if (key == "delay") s.delay = std::clamp(std::atoi(val.c_str()), -kMaxDelay, kMaxDelay);
@@ -732,7 +741,7 @@ int ProfileForApps(const std::vector<Profile>& list, const std::vector<std::wstr
 static std::string ProfileBlock(const Profile& p, bool withDevice)
 {
     std::string t = "[profile]\r\nname=" + ToUtf8(p.name) + "\r\ndevice=" + (withDevice ? ToUtf8(p.device) : std::string()) + "\r\napps=" + (withDevice ? AppsLine(p) : std::string()) + "\r\nbass=" + (p.s.bass ? "1" : "0") +
-                    "\r\nvoice=" + (p.s.voice ? "1" : "0") + "\r\nbalance=" + Num(std::clamp(p.s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (p.s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(p.s.delay, -kMaxDelay, kMaxDelay)) +
+                    "\r\nvoice=" + (p.s.voice ? "1" : "0") + "\r\nnight=" + (p.s.night ? "1" : "0") + "\r\nbalance=" + Num(std::clamp(p.s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (p.s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(p.s.delay, -kMaxDelay, kMaxDelay)) +
                     (withDevice && !p.s.irPath.empty() ? "\r\nir=" + ToUtf8(p.s.irPath) : std::string()) + "\r\nstage=" + StageText(p.s.stage) + "\r\npreamp=" + Num(std::clamp(p.s.preamp, -kMaxGain, kMaxGain)) + "\r\ngains=";
     for (int b = 0; b < kBands; ++b)
         t += (b ? "," : "") + Num(ClampGain(p.s.gains[b]));
@@ -855,6 +864,7 @@ bool ParseProfiles(const std::string& data, std::vector<Profile>& list, int& act
         }
         else if (key == "bass") p.s.bass = val == "1";
         else if (key == "voice") p.s.voice = val == "1";
+        else if (key == "night") p.s.night = val == "1";
         else if (key == "balance") p.s.balance = std::clamp(std::atoi(val.c_str()), -kMaxBalance, kMaxBalance);
         else if (key == "mono") p.s.mono = val == "1";
         else if (key == "delay") p.s.delay = std::clamp(std::atoi(val.c_str()), -kMaxDelay, kMaxDelay);

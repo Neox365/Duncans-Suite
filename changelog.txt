@@ -5,6 +5,9 @@
 # (tools\PublishModule.ps1 lädt diese Datei bei jedem Programm-Release hoch).
 
 [DuncansEqualizer.exe]
+## 0.24.0 | 2026-12-06
+- Neu: Schalter „Nachtmodus“ neben „Bass verstärken“ und „Sprache klarer“. Er senkt die Tiefen unter etwa 150 Hz um 6 dB (der Bass dringt sonst durch Wände), hebt die Sprache leicht an (2 dB bei etwa 2,8 kHz) und dämpft harte Höhen über 7 kHz um 3 dB (Knall, Zischen). Die Gesamtlautstärke wird dabei automatisch um 2 dB abgesenkt, damit nichts übersteuert. Das ist eine Klangkurve, kein Kompressor: laute und leise Stellen werden nicht angeglichen. Mit Strg+Alt+F12 schaltest du ihn auch bei geschlossenem Fenster an und aus (mit Meldung am Symbol; der Equalizer wird dabei bei Bedarf mit eingeschaltet). Der Schalter wird gespeichert und gehört zu jedem Profil.
+
 ## 0.23.0 | 2026-11-20
 - Neu: Knopf „Ohne Raumklang“ oben in der Bühnenansicht. Solange du ihn gedrückt hältst, spielt der Ton ohne Raumklang, aber mit Equalizer, Bass und allem anderen. So hörst du genau, was der Raumklang ausmacht. Der Knopf „A/B halten“ auf der Equalizer-Seite schaltet dagegen weiter alles auf Original.
 - Neu: Tastenkürzel Strg+Alt+F11 schaltet den Raumklang an und aus (auch wenn das Fenster zu ist, mit Meldung am Symbol). Dasselbe gibt es als Eintrag „Raumklang an“ im Menü des Symbols im Infobereich.

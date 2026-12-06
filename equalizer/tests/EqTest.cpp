@@ -64,6 +64,13 @@ int main()
     p.gains[2] = 6; CHECK(PreampDb(p) == -6);
     p.gains[2] = -5; CHECK(PreampDb(p) == 0);          // nur Absenkungen: keine Vorabsenkung noetig
     p.gains[5] = 12; p.bass = true; p.voice = true; CHECK(PreampDb(p) == -18);   // gedeckelt
+    {   // Nachtmodus: Filter im Text, Preamp, Speichern/Laden
+        Settings n; n.enabled = true; n.night = true;
+        const std::string nt = BuildConfig(n);
+        CHECK(nt.find("LSC Fc 150 Hz Gain -6 dB") != std::string::npos && nt.find("HSC Fc 7000 Hz Gain -3 dB") != std::string::npos && PreampDb(n) == -2);
+        Settings off2; off2.enabled = true; CHECK(BuildConfig(off2).find("150 Hz") == std::string::npos);
+        const std::wstring nf = std::wstring(L"eqnight.tmp"); Settings nl; CHECK(SaveSettings(n, nf) && LoadSettings(nl, nf) && nl.night); DeleteFileW(nf.c_str());
+    }
 
     // Konfigurationstext
     Settings off; off.enabled = false; off.gains[0] = 6;
