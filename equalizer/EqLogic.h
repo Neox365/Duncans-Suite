@@ -29,6 +29,12 @@ struct Settings {
     bool bass = false;          // zusaetzlicher Bass-Schub
     bool voice = false;         // Sprache klarer
     int  comp = 0;              // Kompressor (Plugin fuer Equalizer APO): 0 aus, 1 sanft, 2 normal, 3 stark; gleicht laute und leise Stellen an
+    int  air = 0;               // Hoehen-Glanz (im Plugin): 0 aus ... 3 stark; zarte Obertoene fuer dumpfe Aufnahmen
+    int  loud = 0;              // Lautheits-Ausgleich: 0 aus ... 3 stark; Bass und Hoehen hoch, damit leise Musik voll bleibt
+    int  dialog = 0;            // Dialog-Verstaerker: 0 aus ... 3 stark; Mitte des Stereobilds und Center-Kanal hoch (Stimmen in Filmen)
+    int  width = 0;             // Stereo-Breite: 0 aus, 1 breiter, 2 sehr breit, 3 enger
+    bool subsonic = false;      // Tiefen-Schutzfilter: schneidet alles unter 30 Hz ab (schont kleine Lautsprecher)
+    int  harm = 0;              // Bass-Fuelle (im Plugin): 0 aus, 1 leicht, 2 normal, 3 stark; Obertoene aus den Tiefen, Bass klingt auch auf kleinen Boxen voll
     int  cross = 0;             // Crossfeed fuer Kopfhoerer: 0 aus, 1 leicht, 2 normal, 3 stark; mischt Tiefen auf das andere Ohr (weniger Muede, natuerlicheres Stereobild)
     bool night = false;         // Nachtmodus: Tiefen und harte Hoehen runter, Sprache etwas hoch (leiser fuer Nachbarn, Dialoge verstaendlich)
     int  preamp = 0;            // Vorverstaerkung in dB (-12 ... +12), kommt zur automatischen Absenkung dazu
@@ -81,7 +87,10 @@ extern const wchar_t* const kCompDllName;
 extern const wchar_t* const kCompIniName;
 int ClampComp(int level);                        // 0 ... 3, sonst 0
 const wchar_t* CompName(int level);              // "aus", "sanft", "normal", "stark"
-std::string CompIniText(int level);              // Inhalt der Einstellungsdatei fuer die Stufe
+std::string CompIniText(int level, int harm = 0, int air = 0);              // Inhalt der Einstellungsdatei fuer die Stufe
+int ClampLevel(int level);                       // Stufe 0 ... 3, sonst 0 (gilt fuer alle Veredelungs-Stufen)
+int ClampHarm(int level);                        // 0 ... 3, sonst 0
+const wchar_t* HarmName(int level);              // "aus", "leicht", "normal", "stark"
 int ClampCross(int level);                       // 0 ... 3, sonst 0
 const wchar_t* CrossName(int level);             // "aus", "leicht", "normal", "stark"
 void SetCompDll(const void* data, size_t size);  // das eingebaute Plugin (aus den Programm-Ressourcen); ohne bleibt der Kompressor aus

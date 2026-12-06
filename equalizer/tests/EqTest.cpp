@@ -92,6 +92,44 @@ int main()
             CHECK(ClampCross(-1) == 0 && ClampCross(3) == 3 && ClampCross(4) == 0 && std::wstring(CrossName(1)) == L"leicht");
             Settings cs; cs.enabled = true; cs.cross = 3; const std::wstring cf = L"eqcross.tmp"; Settings cl; CHECK(SaveSettings(cs, cf) && LoadSettings(cl, cf) && cl.cross == 3); DeleteFileW(cf.c_str());
         }
+        {   // Bass-Fuelle: nutzt das Plugin (auch ohne Kompressor), Ini mit Menge, Stufen werden gespeichert
+            Settings h; h.enabled = true; h.harm = 2;
+            const std::string dll = "C:\\Program Files\\EqualizerAPO\\VSTPlugins\\DuncansComp.dll";
+            CHECK(BuildConfig(h, "", "", "", dll).find("VSTPlugin: Library") != std::string::npos);         // Plugin-Zeile auch ohne Kompressor
+            CHECK(BuildConfig(h).find("VSTPlugin") == std::string::npos);                                    // ohne Plugin-Pfad nichts
+            h.harm = 0; CHECK(BuildConfig(h, "", "", "", dll).find("VSTPlugin") == std::string::npos);     // beides aus: kein Plugin
+            const std::string i1 = CompIniText(0, 2);
+            CHECK(i1.find("harm=0.7") != std::string::npos && i1.find("bypass=0") != std::string::npos && i1.find("ratio=1") != std::string::npos);   // nur Bass-Fuelle: Kompressor neutral
+            CHECK(CompIniText(0, 0).find("bypass=1") != std::string::npos && CompIniText(0, 0).find("harm=0") != std::string::npos);
+            const std::string i2 = CompIniText(3, 3);
+            CHECK(i2.find("ratio=4") != std::string::npos && i2.find("harm=1") != std::string::npos);        // beides zusammen
+            CHECK(ClampHarm(-1) == 0 && ClampHarm(3) == 3 && ClampHarm(4) == 0 && std::wstring(HarmName(2)) == L"normal");
+            Settings p0; p0.harm = 0; Settings p3; p3.harm = 3; CHECK(PreampDb(p3) == PreampDb(p0) - 3);
+            Settings hs; hs.enabled = true; hs.harm = 3; const std::wstring hf = L"eqharm.tmp"; Settings hl; CHECK(SaveSettings(hs, hf) && LoadSettings(hl, hf) && hl.harm == 3); DeleteFileW(hf.c_str());
+        }
+        {   // Veredelungen: Lautheit, Dialog, Breite, Tiefen-Schutz, Hoehen-Glanz
+            Settings v; v.enabled = true; v.loud = 2;
+            const std::string lt = BuildConfig(v);
+            CHECK(lt.find("LSC Fc 100 Hz Gain 3 dB") != std::string::npos && lt.find("HSC Fc 8000 Hz Gain 2 dB") != std::string::npos);
+            v.loud = 0; v.subsonic = true; CHECK(BuildConfig(v).find("Filter: ON HP Fc 30 Hz") != std::string::npos);
+            v.subsonic = false; v.dialog = 3; const std::string dt = BuildConfig(v);
+            CHECK(dt.find("Channel: L") != std::string::npos && dt.find("PK Fc 1800 Hz Gain 5 dB Q 0.8") != std::string::npos && dt.find("inputChannelCount == 6") != std::string::npos && dt.find("Channel: C") != std::string::npos);
+            v.dialog = 0; v.width = 1; const std::string wt = BuildConfig(v);
+            CHECK(wt.find("Copy: R=1.25*R") != std::string::npos && wt.find("Copy: R=L+-2.0*R") != std::string::npos);
+            v.width = 3; CHECK(BuildConfig(v).find("Copy: R=0.60*R") != std::string::npos);
+            v.mono = true; CHECK(BuildConfig(v).find("Copy: R=0.60*R") == std::string::npos);                // bei Mono keine Breite
+            v.mono = false; v.width = 0; CHECK(BuildConfig(v).find("Copy: R=L+-2.0*R") == std::string::npos);   // alles aus: keine Mitte/Seite-Zeilen
+            v.width = 2; v.cross = 2; v.dialog = 1; const std::string mt = BuildConfig(v);                     // alles zusammen in einem Mitte/Seite-Block
+            size_t cnt = 0, pos = 0; while ((pos = mt.find("Copy: L=L+R", pos)) != std::string::npos) { ++cnt; ++pos; }
+            CHECK(cnt == 2 && mt.find("Gain -6 dB") != std::string::npos && mt.find("Copy: R=1.50*R") != std::string::npos && mt.find("Gain 2 dB Q 0.8") != std::string::npos);   // zwei Copy-Zeilen: oeffnen und schliessen (L=L+R)
+            Settings a; a.enabled = true; a.air = 2; const std::string dll2 = "C:\\x\\DuncansComp.dll";
+            CHECK(BuildConfig(a, "", "", "", dll2).find("VSTPlugin") != std::string::npos && CompIniText(0, 0, 2).find("air=0.55") != std::string::npos && CompIniText(0, 0, 2).find("bypass=0") != std::string::npos);
+            CHECK(CompIniText(0, 0, 0).find("air=0") != std::string::npos && CompIniText(0, 0, 0).find("bypass=1") != std::string::npos);
+            CHECK(ClampLevel(-1) == 0 && ClampLevel(3) == 3 && ClampLevel(4) == 0);
+            Settings pk; pk.loud = 3; pk.dialog = 3; pk.width = 2; CHECK(PreampDb(pk) == -(5 + 3 + 2));
+            Settings sv; sv.enabled = true; sv.air = 1; sv.loud = 2; sv.dialog = 3; sv.width = 3; sv.subsonic = true; const std::wstring vf = L"eqveredel.tmp"; Settings vl;
+            CHECK(SaveSettings(sv, vf) && LoadSettings(vl, vf) && vl.air == 1 && vl.loud == 2 && vl.dialog == 3 && vl.width == 3 && vl.subsonic); DeleteFileW(vf.c_str());
+        }
         const std::wstring nf = std::wstring(L"eqnight.tmp"); Settings nl; CHECK(SaveSettings(n, nf) && LoadSettings(nl, nf) && nl.night); DeleteFileW(nf.c_str());
     }
 
@@ -530,7 +568,7 @@ int main()
         std::vector<Profile> back; int act = 0;
         CHECK(LoadProfiles(back, act, d + L"/p.txt") && back.size() == 1 && back[0].s.balance == -4 && back[0].s.mono && back[0].s.irPath == w.irPath);
         const std::string shared = ProfileToText(list[0]);
-        CHECK(shared.find("ir=") == std::string::npos && shared.find("balance=-4") != std::string::npos && shared.find("mono=1") != std::string::npos);
+        CHECK(shared.find("\nir=") == std::string::npos && shared.find("balance=-4") != std::string::npos && shared.find("mono=1") != std::string::npos);
         Profile imp;
         CHECK(ProfileFromText(shared + "ir=C:\\geheim.wav\r\n", imp) && imp.s.irPath.empty() && imp.s.balance == -4 && imp.s.mono);
 

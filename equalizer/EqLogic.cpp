@@ -180,6 +180,11 @@ int PreampDb(const Settings& s)
         peak += 3;
     if (s.night)
         peak += 2;
+    {   // Luft fuer die Anhebungen der Veredelungen: Lautheit, Dialog und Breite
+        static const int loudP[4] = { 0, 2, 3, 5 }, dialogP[4] = { 0, 1, 2, 3 }, widthP[4] = { 0, 1, 2, 0 };
+        peak += loudP[ClampLevel(s.loud)] + dialogP[ClampLevel(s.dialog)] + widthP[ClampLevel(s.width)];
+    }
+    peak += ClampHarm(s.harm);                     // Obertoene der Bass-Fuelle brauchen etwas Luft
     return -std::min(peak, 18);
 }
 
@@ -199,13 +204,24 @@ const wchar_t* CompName(int level)
     static const wchar_t* const n[4] = { L"aus", L"sanft", L"normal", L"stark" };
     return n[ClampComp(level)];
 }
-std::string CompIniText(int level)
+int ClampLevel(int level) { return level < 0 || level > 3 ? 0 : level; }
+int ClampHarm(int level) { return level < 0 || level > 3 ? 0 : level; }
+const wchar_t* HarmName(int level)
+{
+    static const wchar_t* const n[4] = { L"aus", L"leicht", L"normal", L"stark" };
+    return n[ClampHarm(level)];
+}
+std::string CompIniText(int level, int harm, int air)
 {
     // Schwelle (dB), Verhaeltnis, Attack (ms), Release (ms), Ausgleich (dB), Decke (dB)
     static const double v[4][6] = { { -24, 1, 10, 250, 0, 0 }, { -26, 2.0, 20, 400, 3, -2 }, { -30, 3.0, 10, 300, 7, -2 }, { -34, 4.0, 5, 250, 11, -2 } };   // Ausgleich so gewaehlt, dass laute Stellen nie lauter werden als ohne Kompressor, nur leise kommen hoch
-    const double* p = v[ClampComp(level)];
-    char b[256];
-    snprintf(b, sizeof b, "threshold=%g\r\nratio=%g\r\nattack=%g\r\nrelease=%g\r\nmakeup=%g\r\nceiling=%g\r\nbypass=%d\r\n", p[0], p[1], p[2], p[3], p[4], p[5], level <= 0 ? 1 : 0);
+    static const double hv[4] = { 0.0, 0.4, 0.7, 1.0 };                     // Menge der Bass-Fuelle je Stufe
+    static const double neutral[6] = { 0, 1, 10, 250, 0, -1 };              // nur Bass-Fuelle: Kompressor ohne Wirkung, der Begrenzer bleibt als Schutz
+    static const double av[4] = { 0.0, 0.3, 0.55, 0.85 };                   // Menge des Hoehen-Glanzes je Stufe
+    const bool compOn = ClampComp(level) > 0, harmOn = ClampHarm(harm) > 0, airOn = ClampLevel(air) > 0;
+    const double* p = compOn ? v[ClampComp(level)] : (harmOn || airOn ? neutral : v[0]);
+    char b[320];
+    snprintf(b, sizeof b, "threshold=%g\r\nratio=%g\r\nattack=%g\r\nrelease=%g\r\nmakeup=%g\r\nceiling=%g\r\nbypass=%d\r\nharm=%g\r\nair=%g\r\n", p[0], p[1], p[2], p[3], p[4], p[5], compOn || harmOn || airOn ? 0 : 1, hv[ClampHarm(harm)], av[ClampLevel(air)]);
     return b;
 }
 int ClampCross(int level) { return level < 0 || level > 3 ? 0 : level; }
@@ -370,11 +386,15 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
     const int balance = std::clamp(s.balance, -kMaxBalance, kMaxBalance);
     const int delay = std::clamp(s.delay, -kMaxDelay, kMaxDelay);
     const bool useIr = !irFile.empty() && IsSafeConfigPath(irFile);
-    const bool useComp = ClampComp(s.comp) > 0 && !compFile.empty() && IsSafeConfigPath(compFile);
+    const bool useComp = (ClampComp(s.comp) > 0 || ClampHarm(s.harm) > 0 || ClampLevel(s.air) > 0) && !compFile.empty() && IsSafeConfigPath(compFile);
     const bool useStage = !stageFile.empty() && IsSafeConfigPath(stageFile) && StageActive(s.stage);
     const int cross = ClampCross(s.cross);
     const bool useCross = cross > 0 && !s.mono && !useStage;                 // bei Mono und im Raumklang ueberfluessig
-    if (!anyBand && !s.bass && !s.voice && !s.night && s.extra.empty() && s.preamp == 0 && balance == 0 && delay == 0 && !s.mono && !useIr && !useStage && !useComp && !useCross)
+    const int wd = ClampLevel(s.width), dg = ClampLevel(s.dialog), ld = ClampLevel(s.loud);
+    const bool useWidth = wd > 0 && !s.mono && !useStage;                    // Breite: bei Mono und im Raumklang ueberfluessig
+    const bool useDialog = dg > 0;
+    const bool useMs = useCross || useWidth || useDialog;
+    if (!anyBand && !s.bass && !s.voice && !s.night && s.extra.empty() && s.preamp == 0 && balance == 0 && delay == 0 && !s.mono && !useIr && !useStage && !useComp && !useMs && ld == 0 && !s.subsonic)
         return t + "# Alle Regler stehen auf 0\r\n";
     if (TotalPreampDb(s) != 0)
         t += "Preamp: " + Num(TotalPreampDb(s)) + " dB\r\n";
@@ -402,6 +422,14 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
         t += "Filter: ON PK Fc 2800 Hz Gain 2 dB Q 1.0\r\n";       // Sprache etwas hoch
         t += "Filter: ON HSC Fc 7000 Hz Gain -3 dB\r\n";           // harte Hoehen (Knall, Zischen) daempfen
     }
+    if (ld > 0)
+    {
+        static const int lo[4] = { 0, 2, 3, 5 }, hi[4] = { 0, 1, 2, 3 };
+        t += "Filter: ON LSC Fc 100 Hz Gain " + Num(lo[ld]) + " dB\r\n";      // Lautheits-Ausgleich: Tiefen und Hoehen hoch, die Mitten bleiben
+        t += "Filter: ON HSC Fc 8000 Hz Gain " + Num(hi[ld]) + " dB\r\n";
+    }
+    if (s.subsonic)
+        t += "Filter: ON HP Fc 30 Hz\r\n";                                   // Tiefen-Schutz: nichts unter 30 Hz
     size_t n = 0;
     for (const std::string& line : s.extra)      // nur Zeilen, die wie eingelesene Filterzeilen aussehen (Schutz vor "Include:", "VSTPlugin:" usw.)
     {
@@ -465,15 +493,29 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
         t += "Filter: ON LSC Fc 100 Hz Gain " + Num(std::clamp(s.stage.bass, -kStageToneMax, kStageToneMax)) + " dB\r\n";            // Bass im Raumklang
     if (useStage && s.stage.voice != 0)
         t += "Filter: ON PK Fc 2500 Hz Gain " + Num(std::clamp(s.stage.voice, -kStageToneMax, kStageToneMax)) + " dB Q 0.8\r\n";   // Dialog im Raumklang
-    if (useCross)
+    static const int dialogDb[4] = { 0, 2, 3, 5 };
+    if (useMs)
     {
-        // Crossfeed: Mitte/Seite bilden, die Seite (L-R) bei Tiefen leiser machen, zurueck zu L/R. Dadurch gelangt ein Teil der tiefen Frequenzen
-        // auf das jeweils andere Ohr, wie bei Lautsprechern. Arbeitet nur auf L und R, gilt also fuer jede Kanalzahl. Die Pegel steigen nie.
-        static const int dB[4] = { 0, -3, -6, -9 };
+        // Mitte/Seite bilden (L = Mitte, R = Seite), dort Dialog, Breite und Crossfeed anwenden, zurueck zu L/R. Arbeitet nur auf L und R, gilt also fuer jede Kanalzahl.
+        // Dialog: Mitte anheben (dort liegen die Stimmen). Breite: Seite lauter oder leiser. Crossfeed: Seite bei Tiefen leiser (ein Teil der Tiefen geht auf das andere Ohr).
+        static const double widthG[4] = { 1.0, 1.25, 1.5, 0.6 };
+        static const int crossDb[4] = { 0, -3, -6, -9 };
         t += "Copy: L=L+R\r\nCopy: R=0.5*L+-1.0*R\r\nCopy: L=0.5*L\r\n";
-        t += "Channel: R\r\nFilter: ON LSC Fc 700 Hz Gain " + Num(dB[cross]) + " dB\r\nChannel: all\r\n";
+        if (useDialog)
+            t += "Channel: L\r\nFilter: ON PK Fc 1800 Hz Gain " + Num(dialogDb[dg]) + " dB Q 0.8\r\nChannel: all\r\n";
+        if (useWidth)
+        {
+            char b[48];
+            snprintf(b, sizeof b, "Copy: R=%.2f*R\r\n", widthG[wd]);
+            t += b;
+        }
+        if (useCross)
+            t += "Channel: R\r\nFilter: ON LSC Fc 700 Hz Gain " + Num(crossDb[cross]) + " dB\r\nChannel: all\r\n";
         t += "Copy: L=L+R\r\nCopy: R=L+-2.0*R\r\n";
     }
+    if (useDialog)                                                           // 5.1 und 7.1: die Sprache liegt im Center-Kanal
+        for (int cc : { 6, 8 })
+            t += "If: inputChannelCount == " + Num(cc) + "\r\nChannel: C\r\nFilter: ON PK Fc 1800 Hz Gain " + Num(dialogDb[dg]) + " dB Q 0.8\r\nChannel: all\r\nEndIf:\r\n";
     if (balance != 0)                                                        // die lautere Seite bleibt, die andere wird leiser
         t += std::string("Channel: ") + (balance < 0 ? "R" : "L") + "\r\nPreamp: -" + Num(std::abs(balance)) + " dB\r\nChannel: all\r\n";
     if (delay != 0)                                                          // die Seite, die spaeter kommen soll, wird verzoegert
@@ -500,7 +542,7 @@ std::wstring SettingsPath()
 bool SaveSettings(const Settings& s, const std::wstring& path)
 {
     std::string t = std::string("enabled=") + (s.enabled ? "1" : "0") + "\r\nkeeprunning=" + (s.keepRunning ? "1" : "0") + "\r\nhotkeys=" + (s.hotkeys ? "1" : "0") + "\r\nspectrum=" + (s.spectrum ? "1" : "0") + "\r\nautogain=" + (s.autoGain ? "1" : "0") + "\r\nbass=" + (s.bass ? "1" : "0") +
-                    "\r\nvoice=" + (s.voice ? "1" : "0") + "\r\nnight=" + (s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(s.comp)) + "\r\ncross=" + Num(ClampCross(s.cross)) + "\r\nbalance=" + Num(std::clamp(s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(s.delay, -kMaxDelay, kMaxDelay)) + "\r\nmic=" + Num(s.micMode) + "\r\nmicdevice=" + ToUtf8(s.micDevice) + "\r\nir=" + ToUtf8(s.irPath) + "\r\nstage=" + StageText(s.stage) + "\r\ngains=";
+                    "\r\nvoice=" + (s.voice ? "1" : "0") + "\r\nnight=" + (s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(s.comp)) + "\r\nharm=" + Num(ClampHarm(s.harm)) + "\r\nair=" + Num(ClampLevel(s.air)) + "\r\nloud=" + Num(ClampLevel(s.loud)) + "\r\ndialog=" + Num(ClampLevel(s.dialog)) + "\r\nwidth=" + Num(ClampLevel(s.width)) + "\r\nsubsonic=" + (s.subsonic ? "1" : "0") + "\r\ncross=" + Num(ClampCross(s.cross)) + "\r\nbalance=" + Num(std::clamp(s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(s.delay, -kMaxDelay, kMaxDelay)) + "\r\nmic=" + Num(s.micMode) + "\r\nmicdevice=" + ToUtf8(s.micDevice) + "\r\nir=" + ToUtf8(s.irPath) + "\r\nstage=" + StageText(s.stage) + "\r\ngains=";
     for (int b = 0; b < kBands; ++b)
         t += (b ? "," : "") + Num(ClampGain(s.gains[b]));
     t += "\r\n";
@@ -534,6 +576,12 @@ bool LoadSettings(Settings& s, const std::wstring& path)
         else if (key == "voice") s.voice = val == "1";
         else if (key == "night") s.night = val == "1";
         else if (key == "comp") s.comp = ClampComp(std::atoi(val.c_str()));
+        else if (key == "harm") s.harm = ClampHarm(std::atoi(val.c_str()));
+        else if (key == "air") s.air = ClampLevel(std::atoi(val.c_str()));
+        else if (key == "loud") s.loud = ClampLevel(std::atoi(val.c_str()));
+        else if (key == "dialog") s.dialog = ClampLevel(std::atoi(val.c_str()));
+        else if (key == "width") s.width = ClampLevel(std::atoi(val.c_str()));
+        else if (key == "subsonic") s.subsonic = val == "1";
         else if (key == "cross") s.cross = ClampCross(std::atoi(val.c_str()));
         else if (key == "balance") s.balance = std::clamp(std::atoi(val.c_str()), -kMaxBalance, kMaxBalance);
         else if (key == "mono") s.mono = val == "1";
@@ -666,7 +714,7 @@ ApplyResult ApplyToDir(const std::wstring& installDir, const Settings& s)
 
     // 0d. Kompressor: Plugin in den VST-Ordner von APO legen (nur wenn es fehlt oder anders ist) und die Stufe als Einstellungsdatei schreiben
     std::string compAbs;
-    if (s.enabled && ClampComp(s.comp) > 0 && !g_compDll.empty())
+    if (s.enabled && (ClampComp(s.comp) > 0 || ClampHarm(s.harm) > 0 || ClampLevel(s.air) > 0) && !g_compDll.empty())
     {
         const std::wstring vstDir = installDir + L"\\VSTPlugins";
         CreateDirectoryW(vstDir.c_str(), nullptr);
@@ -680,7 +728,7 @@ ApplyResult ApplyToDir(const std::wstring& installDir, const Settings& s)
             if (e && e != ERROR_SHARING_VIOLATION)      // laeuft das alte Plugin noch im Audiodienst, bleibt es bis zum naechsten Mal
                 return ApplyResult::Failed;
         }
-        const std::string ini = CompIniText(s.comp);
+        const std::string ini = CompIniText(s.comp, s.harm, s.air);
         std::string haveIni;
         if (!ReadFileBytes(cfgDir + L"\\" + kCompIniName, haveIni) || haveIni != ini)
         {
@@ -814,7 +862,7 @@ int ProfileForApps(const std::vector<Profile>& list, const std::vector<std::wstr
 static std::string ProfileBlock(const Profile& p, bool withDevice)
 {
     std::string t = "[profile]\r\nname=" + ToUtf8(p.name) + "\r\ndevice=" + (withDevice ? ToUtf8(p.device) : std::string()) + "\r\napps=" + (withDevice ? AppsLine(p) : std::string()) + "\r\nbass=" + (p.s.bass ? "1" : "0") +
-                    "\r\nvoice=" + (p.s.voice ? "1" : "0") + "\r\nnight=" + (p.s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(p.s.comp)) + "\r\ncross=" + Num(ClampCross(p.s.cross)) + "\r\nbalance=" + Num(std::clamp(p.s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (p.s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(p.s.delay, -kMaxDelay, kMaxDelay)) +
+                    "\r\nvoice=" + (p.s.voice ? "1" : "0") + "\r\nnight=" + (p.s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(p.s.comp)) + "\r\nharm=" + Num(ClampHarm(p.s.harm)) + "\r\nair=" + Num(ClampLevel(p.s.air)) + "\r\nloud=" + Num(ClampLevel(p.s.loud)) + "\r\ndialog=" + Num(ClampLevel(p.s.dialog)) + "\r\nwidth=" + Num(ClampLevel(p.s.width)) + "\r\nsubsonic=" + (p.s.subsonic ? "1" : "0") + "\r\ncross=" + Num(ClampCross(p.s.cross)) + "\r\nbalance=" + Num(std::clamp(p.s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (p.s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(p.s.delay, -kMaxDelay, kMaxDelay)) +
                     (withDevice && !p.s.irPath.empty() ? "\r\nir=" + ToUtf8(p.s.irPath) : std::string()) + "\r\nstage=" + StageText(p.s.stage) + "\r\npreamp=" + Num(std::clamp(p.s.preamp, -kMaxGain, kMaxGain)) + "\r\ngains=";
     for (int b = 0; b < kBands; ++b)
         t += (b ? "," : "") + Num(ClampGain(p.s.gains[b]));
@@ -939,6 +987,12 @@ bool ParseProfiles(const std::string& data, std::vector<Profile>& list, int& act
         else if (key == "voice") p.s.voice = val == "1";
         else if (key == "night") p.s.night = val == "1";
         else if (key == "comp") p.s.comp = ClampComp(std::atoi(val.c_str()));
+        else if (key == "harm") p.s.harm = ClampHarm(std::atoi(val.c_str()));
+        else if (key == "air") p.s.air = ClampLevel(std::atoi(val.c_str()));
+        else if (key == "loud") p.s.loud = ClampLevel(std::atoi(val.c_str()));
+        else if (key == "dialog") p.s.dialog = ClampLevel(std::atoi(val.c_str()));
+        else if (key == "width") p.s.width = ClampLevel(std::atoi(val.c_str()));
+        else if (key == "subsonic") p.s.subsonic = val == "1";
         else if (key == "cross") p.s.cross = ClampCross(std::atoi(val.c_str()));
         else if (key == "balance") p.s.balance = std::clamp(std::atoi(val.c_str()), -kMaxBalance, kMaxBalance);
         else if (key == "mono") p.s.mono = val == "1";

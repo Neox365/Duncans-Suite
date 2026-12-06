@@ -79,6 +79,54 @@ int main(int argc, char** argv)
         Compressor c; c.SetSampleRate(fs); std::vector<float> z(4800, 0.f); c.Process(z.data(), z.data(), 4800);
         bool ok = true; for (float x : z) if (!(x == x) || x != 0.f) ok = false; CHECK(ok);
     }
+    {   // Bass-Fuelle: Obertoene kommen dazu, Grundton und Mitten bleiben, aus = unveraendert, Stille bleibt Stille
+        auto mag = [&](const std::vector<float>& v, double f) {          // Goertzel-aehnlich: Betrag der Frequenz f ueber die zweite Haelfte
+            double re = 0, im = 0; const size_t a = v.size() / 2;
+            for (size_t i = a; i < v.size(); ++i) { const double w = 2.0 * 3.14159265358979 * f * static_cast<double>(i) / fs; re += v[i] * std::cos(w); im += v[i] * std::sin(w); }
+            return 2.0 * std::sqrt(re * re + im * im) / static_cast<double>(v.size() - a);
+        };
+        const std::vector<float> in60 = Sine(0.3, 1.0, fs, 60.0);
+        std::vector<float> off = in60; BassEnhancer be0; be0.SetSampleRate(fs); be0.Process(off.data(), off.data(), static_cast<int>(off.size()));
+        CHECK(off == in60);                                                        // Menge 0: nichts
+        std::vector<float> on = in60; BassEnhancer be; be.SetSampleRate(fs); be.SetAmount(1.0); be.Process(on.data(), on.data(), static_cast<int>(on.size()));
+        const double f1 = mag(on, 60.0), f1o = mag(in60, 60.0), h2 = mag(on, 120.0), h3 = mag(on, 180.0);
+        std::printf("60 Hz: Grundton %.3f (vorher %.3f), 120 Hz %.3f, 180 Hz %.3f, Spitze %.1f -> %.1f dB\n", f1, f1o, h2, h3, PeakDb(in60, 24000, 48000), PeakDb(on, 24000, 48000));
+        CHECK(h2 > 0.02 && h3 > 0.02);                                             // Obertoene sind da
+        CHECK(std::fabs(20.0 * std::log10(f1 / f1o)) < 1.5);                       // Grundton kaum veraendert
+        CHECK(PeakDb(on, 24000, 48000) < PeakDb(in60, 24000, 48000) + 3.0);        // Spitzen steigen hoechstens wenig
+        const std::vector<float> in1k = Sine(0.3, 1.0, fs, 1000.0);
+        std::vector<float> mid = in1k; be.Reset(); be.Process(mid.data(), mid.data(), static_cast<int>(mid.size()));
+        CHECK(std::fabs(mag(mid, 1000.0) / mag(in1k, 1000.0) - 1.0) < 0.01);      // Mitten unberuehrt
+        std::vector<float> q = Sine(0.02, 1.0, fs, 60.0); be.Reset(); be.Process(q.data(), q.data(), static_cast<int>(q.size()));
+        CHECK(mag(q, 120.0) > 0.0008);                                             // auch leiser Bass bekommt Obertoene
+        std::vector<float> z(4800, 0.f); be.Reset(); be.Process(z.data(), z.data(), 4800);
+        bool ok = true; for (float x : z) if (!(x == x) || x != 0.f) ok = false; CHECK(ok);
+        std::vector<float> sl = Sine(0.3, 0.5, fs, 60.0), sr = sl;                 // Stereo: beide Kanaele bekommen dasselbe dazu
+        be.Reset(); be.Process(sl.data(), sr.data(), static_cast<int>(sl.size()));
+        CHECK(sl == sr);
+    }
+    {   // Hoehen-Glanz: Obertoene ueber den Hoehen, Mitten und Tiefen unveraendert, aus = unveraendert
+        auto mag = [&](const std::vector<float>& v, double f) {
+            double re = 0, im = 0; const size_t a = v.size() / 2;
+            for (size_t i = a; i < v.size(); ++i) { const double w = 2.0 * 3.14159265358979 * f * static_cast<double>(i) / fs; re += v[i] * std::cos(w); im += v[i] * std::sin(w); }
+            return 2.0 * std::sqrt(re * re + im * im) / static_cast<double>(v.size() - a);
+        };
+        const std::vector<float> in6k = Sine(0.2, 1.0, fs, 6000.0);
+        std::vector<float> off = in6k; AirExciter a0; a0.SetSampleRate(fs); a0.Process(off.data(), off.data(), static_cast<int>(off.size()));
+        CHECK(off == in6k);
+        std::vector<float> on = in6k; AirExciter a; a.SetSampleRate(fs); a.SetAmount(1.0); a.Process(on.data(), on.data(), static_cast<int>(on.size()));
+        std::printf("6 kHz: Grundton %.3f (vorher %.3f), 12 kHz %.3f, Spitze %.1f -> %.1f dB\n", mag(on, 6000.0), mag(in6k, 6000.0), mag(on, 12000.0), PeakDb(in6k, 24000, 48000), PeakDb(on, 24000, 48000));
+        CHECK(mag(on, 12000.0) > 0.01);                                              // Obertoene da
+        CHECK(std::fabs(mag(on, 6000.0) / mag(in6k, 6000.0) - 1.0) < 0.2);          // Grundton ungefaehr gleich
+        CHECK(PeakDb(on, 24000, 48000) < PeakDb(in6k, 24000, 48000) + 3.0);
+        for (double f : { 100.0, 1000.0 }) {                                         // Tiefen und Mitten unberuehrt
+            const std::vector<float> lo = Sine(0.3, 1.0, fs, f); std::vector<float> o = lo; a.Reset(); a.Process(o.data(), o.data(), static_cast<int>(o.size()));
+            CHECK(std::fabs(mag(o, f) / mag(lo, f) - 1.0) < 0.01);
+            CHECK(mag(o, 2.0 * f) < 0.003);
+        }
+        std::vector<float> z(4800, 0.f); a.Reset(); a.Process(z.data(), z.data(), 4800);
+        bool ok = true; for (float x : z) if (!(x == x) || x != 0.f) ok = false; CHECK(ok);
+    }
     if (argc > 1) {   // das Plugin selbst
         HMODULE m = LoadLibraryA(argv[1]);
         CHECK(m != nullptr);
@@ -87,7 +135,7 @@ int main(int argc, char** argv)
             Main f = reinterpret_cast<Main>(GetProcAddress(m, "VSTPluginMain"));
             CHECK(f != nullptr);
             AEffect* e = f ? f(nullptr) : nullptr;
-            CHECK(e && e->magic == 0x56737450 && e->numInputs == 2 && e->numOutputs == 2 && e->numParams == 7 && (e->flags & 16));
+            CHECK(e && e->magic == 0x56737450 && e->numInputs == 2 && e->numOutputs == 2 && e->numParams == 9 && (e->flags & 16));
             if (e) {
                 e->dispatcher(e, 0, 0, 0, nullptr, 0);
                 e->dispatcher(e, 10, 0, 0, nullptr, static_cast<float>(fs));

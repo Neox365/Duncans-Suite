@@ -36,7 +36,7 @@ using std::min;
 #include "Spectrum.h"
 
 #ifndef APP_VERSION
-#define APP_VERSION L"0.26.0"   // normalerweise aus CMake
+#define APP_VERSION L"0.27.0"   // normalerweise aus CMake
 #endif
 
 #ifdef _MSC_VER
@@ -61,8 +61,10 @@ const UINT WM_SHOWMAIN = WM_APP + 3;            // zweiter Start: bestehendes Fe
 const UINT WM_NAME_DONE = WM_APP + 1;      // wParam = 1: Name uebernehmen, 0: abbrechen
 
 enum HitId {
-    H_NONE = -1, H_HERO = 1, H_BASS = 2, H_VOICE = 3, H_NIGHT = 8, H_COMP = 9, H_CROSS = 10, H_DOWNLOAD = 4, H_RECHECK = 5, H_CONFIGURATOR = 6, H_ADMIN = 7,
+    H_NONE = -1, H_HERO = 1, H_BASS = 2, H_VOICE = 3, H_NIGHT = 8, H_DOWNLOAD = 4, H_RECHECK = 5, H_CONFIGURATOR = 6, H_ADMIN = 7,
     H_AUTOSTART = 220, H_KEEP = 221,
+    H_CROSS = 230,      // Crossfeed-Karte auf der Seite Raumklang
+    H_FX = 400,         // 400 .. 423: Karte Klang-Veredelung, je Zeile vier Stufen (Zeile * 4 + Stufe)
     H_PRESET = 10,      // 10 .. 10 + Anzahl Voreinstellungen
     H_PROFILE = 200,    // 200 .. 205: Profil waehlen
     H_PROFNEW = 210, H_BIND = 211, H_IMPORT = 212, H_PROFDEL = 213, H_SHARE = 214, H_OPTIONS = 215,
@@ -93,7 +95,7 @@ struct App {
     std::wstring settingsPath;
     std::wstring installDir;                       // leer = Equalizer APO nicht gefunden
     bool needAdmin = false;                        // Schreiben im Ordner von Equalizer APO wurde verweigert
-    RECT hero{}, heroToggle{}, adminBar{}, adminBtn{}, presetRect[8]{}, panel{}, band[eq::kBands + 1]{}, btnReset{}, cardBass{}, cardVoice{}, cardNight{}, cardComp{}, cardCross{}, btnOptions{}, confBtn{},
+    RECT hero{}, heroToggle{}, adminBar{}, adminBtn{}, presetRect[8]{}, panel{}, band[eq::kBands + 1]{}, btnReset{}, cardBass{}, cardVoice{}, cardNight{}, cardCross{}, fxCard{}, btnOptions{}, confBtn{},
          setup{}, dlBtn{}, recheckBtn{}, footer{};
     std::vector<eq::Profile> profiles;             // immer mindestens eines
     int active = 0;                                // aktives Profil (Regler, Schalter und Korrektur werden darin gespeichert)
@@ -118,6 +120,7 @@ struct App {
     bool abStage = false;                          // A/B: gerade wird ohne Raumklang gespielt (Equalizer bleibt)
     RECT stageAB{};
     bool abBypass = false;                         // A/B: gerade wird das Original (ohne Equalizer) gespielt
+    RECT fxSeg[6][4]{};                            // Veredelungen: sechs Zeilen mit je vier Stufen-Knoepfen
     int mixVisible = 4;                            // so viele Programmzeilen passen in die Karte
     RECT mix{}, mixName[kMixRows]{}, mixSlider[kMixRows]{}, mixPct[kMixRows]{}, mixMute[kMixRows]{};   // Karte "Programme"
     std::vector<mixer::Entry> mixEntries;          // Programme, die gerade Ton ausgeben
@@ -171,7 +174,7 @@ void SyncActive() {                                 // aktuelle Regler/Schalter/
     eq::Profile& p = g.profiles[static_cast<size_t>(g.active)];
     for (int b = 0; b < eq::kBands; ++b) p.s.gains[b] = g.cfg.gains[b];
     p.s.preamp = g.cfg.preamp;
-    p.s.bass = g.cfg.bass; p.s.voice = g.cfg.voice; p.s.night = g.cfg.night; p.s.comp = g.cfg.comp; p.s.cross = g.cfg.cross; p.s.extra = g.cfg.extra;
+    p.s.bass = g.cfg.bass; p.s.voice = g.cfg.voice; p.s.night = g.cfg.night; p.s.comp = g.cfg.comp; p.s.harm = g.cfg.harm; p.s.air = g.cfg.air; p.s.loud = g.cfg.loud; p.s.dialog = g.cfg.dialog; p.s.width = g.cfg.width; p.s.subsonic = g.cfg.subsonic; p.s.cross = g.cfg.cross; p.s.extra = g.cfg.extra;
     p.s.balance = g.cfg.balance; p.s.mono = g.cfg.mono; p.s.delay = g.cfg.delay; p.s.irPath = g.cfg.irPath; p.s.stage = g.cfg.stage;
 }
 
@@ -179,7 +182,7 @@ void LoadActive() {                                 // Einstellungen des aktiven
     const eq::Profile& p = g.profiles[static_cast<size_t>(g.active)];
     for (int b = 0; b < eq::kBands; ++b) g.cfg.gains[b] = p.s.gains[b];
     g.cfg.preamp = p.s.preamp;
-    g.cfg.bass = p.s.bass; g.cfg.voice = p.s.voice; g.cfg.night = p.s.night; g.cfg.comp = p.s.comp; g.cfg.cross = p.s.cross; g.cfg.extra = p.s.extra;
+    g.cfg.bass = p.s.bass; g.cfg.voice = p.s.voice; g.cfg.night = p.s.night; g.cfg.comp = p.s.comp; g.cfg.harm = p.s.harm; g.cfg.air = p.s.air; g.cfg.loud = p.s.loud; g.cfg.dialog = p.s.dialog; g.cfg.width = p.s.width; g.cfg.subsonic = p.s.subsonic; g.cfg.cross = p.s.cross; g.cfg.extra = p.s.extra;
     g.cfg.balance = p.s.balance; g.cfg.mono = p.s.mono; g.cfg.delay = p.s.delay; g.cfg.irPath = p.s.irPath; g.cfg.stage = p.s.stage;
 }
 
@@ -784,6 +787,29 @@ void PollDevice() {                                 // Geraetewechsel erkennen u
     else InvalidateRect(g.hwnd, nullptr, FALSE);
 }
 
+// Klang-Veredelung: sechs Zeilen (Kompressor, Bass-Fuelle, Hoehen-Glanz, Lautheit, Dialog, Stereo-Breite), je vier Stufen
+int& FxValue(int row) {
+    switch (row) {
+    case 0: return g.cfg.comp;
+    case 1: return g.cfg.harm;
+    case 2: return g.cfg.air;
+    case 3: return g.cfg.loud;
+    case 4: return g.cfg.dialog;
+    default: return g.cfg.width;
+    }
+}
+
+void LayoutFx() {
+    for (auto& row : g.fxSeg) for (RECT& r : row) r = RECT{};
+    if (g.fxCard.right <= g.fxCard.left) return;
+    const int sx0 = g.fxCard.left + S(150), sx1 = g.fxCard.right - S(18), gap = S(4);
+    const int segW = (sx1 - sx0 - 3 * gap) / 4;
+    for (int r = 0; r < 6; ++r) {
+        const int y0 = g.fxCard.top + S(48) + r * S(40);
+        for (int k = 0; k < 4; ++k) g.fxSeg[r][k] = { sx0 + k * (segW + gap), y0, sx0 + k * (segW + gap) + segW, y0 + S(34) };
+    }
+}
+
 // Profil-Optionen: Binden, Klang, Teilen, AutoEq und Loeschen in einem Menue unter dem Knopf "Optionen"
 bool SoundActive() { return g.cfg.balance != 0 || g.cfg.mono || g.cfg.delay != 0 || g.cfg.micMode != 0 || !g.cfg.irPath.empty(); }
 
@@ -794,6 +820,8 @@ void OptionsMenu() {
     AppendMenuW(menu, MF_STRING, 3, L"Teilen …");
     AppendMenuW(menu, MF_STRING, 4, L"AutoEq-Kurve laden …");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (g.cfg.subsonic ? MF_CHECKED : 0), 6, L"Tiefen-Schutzfilter (alles unter 30 Hz weg)");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (g.profiles.size() <= 1 ? MF_GRAYED : 0), 5, L"Profil löschen …");
     POINT pt{ g.btnOptions.right, g.btnOptions.bottom };
     ClientToScreen(g.hwnd, &pt);
@@ -803,6 +831,7 @@ void OptionsMenu() {
     else if (cmd == 2) SoundMenu();
     else if (cmd == 3) ShareMenu();
     else if (cmd == 4) ImportAutoEq();
+    else if (cmd == 6) { g.cfg.subsonic = !g.cfg.subsonic; Changed(); }
     else if (cmd == 5) {
         const std::wstring q = L"Profil „" + g.profiles[static_cast<size_t>(g.active)].name + L"“ wirklich löschen?";
         if (MessageBoxW(g.hwnd, q.c_str(), L"Profil löschen", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) { g.delArmed = true; DeleteProfile(); Layout(); }
@@ -868,7 +897,7 @@ void Layout() {
     int y = g.hero.bottom + S(14);
     g.adminBar = g.adminBtn = RECT{};
     g.tabRect[0] = g.tabRect[1] = g.stageAB = g.stageCard = g.stageOn = g.stageTest = g.stageHead = g.stageSurr = g.sliderCard = g.stagePrev = RECT{};
-    g.cardCross = g.cardComp = g.autoCard = RECT{};
+    g.cardCross = g.fxCard = g.autoCard = RECT{};
     for (RECT& r : g.roomChip) r = RECT{};
     for (RECT& r : g.sliderRect) r = RECT{};
     HDC dc = GetDC(g.hwnd);
@@ -912,7 +941,7 @@ void Layout() {
     g.cardVoice = { m + third + S(12), y, m + 2 * third + S(12), y + S(96) };
     g.cardNight = { m + 2 * third + 2 * S(12), y, R - m, y + S(96) };
     y = g.cardBass.bottom + S(14);
-    if (!wide) { g.cardComp = { m, y, R - m, y + S(58) }; y = g.cardComp.bottom + S(14); }   // schmales Fenster: Kompressor unter den Schaltern (sonst in der rechten Spalte)
+    if (!wide) { g.fxCard = { m, y, R - m, y + S(338) }; y = g.fxCard.bottom + S(14); }   // schmales Fenster: die Veredelungen unter den Schaltern (sonst in der rechten Spalte)   // schmales Fenster: Kompressor unter den Schaltern (sonst in der rechten Spalte)
 
     // Profile: Titelzeile, Reihe mit Profil-Schaltflaechen, Reihe mit drei Knoepfen
     g.profCard = { m, y, R - m, y + S(86) };
@@ -951,8 +980,8 @@ void Layout() {
     if (wide && !g.installDir.empty() && g.profCard.bottom > 0) {   // rechte Spalte: Auto-Lautstaerke, Kompressor und Programme, bis zur Unterkante der linken Spalte
         const int x0 = R + S(2), x1 = cr.right - m;
         g.autoCard = { x0, g.hero.top, x1, g.hero.top + S(72) };
-        g.cardComp = { x0, g.autoCard.bottom + S(12), x1, g.autoCard.bottom + S(12) + S(72) };
-        g.mix = { x0, g.cardComp.bottom + S(14), x1, g.confBtn.bottom };
+        g.fxCard = { x0, g.autoCard.bottom + S(12), x1, g.autoCard.bottom + S(12) + S(338) };
+        g.mix = { x0, g.fxCard.bottom + S(14), x1, g.confBtn.bottom };
     } else g.mix = RECT{};
     {   // Reiter "Equalizer" | "Raumklang" oben rechts neben dem Titel und die Seite "Raumklang"
         HDC tdc = GetDC(g.hwnd);
@@ -1002,6 +1031,7 @@ void Layout() {
         ReleaseDC(g.hwnd, bdc);
         g.stageAB = { g.stagePrev.right - S(14) - bw, g.stagePrev.top + S(10), g.stagePrev.right - S(14), g.stagePrev.top + S(10) + S(34) };
     }
+    LayoutFx();
     LayoutMixerRows();
 }
 
@@ -1047,6 +1077,35 @@ void DrawTile(HDC dc, const RECT& card, const wchar_t* title, const wchar_t* des
     DrawText2(dc, g.fSmall, kTextDim, { card.left + pad, card.top + S(34), card.right - pad, card.top + S(54) }, desc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     DrawText2(dc, g.fSmall, on ? kEq : kTextDim, { card.left + pad, card.bottom - S(40), card.left + pad + S(60), card.bottom - S(12) }, on ? L"an" : L"aus", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     DrawToggle(dc, { card.right - pad - S(52), card.bottom - S(40), card.right - pad, card.bottom - S(12) }, on, hot);
+}
+
+// Karte "Klang-Veredelung": je Zeile ein Effekt mit vier Stufen zum direkten Anklicken; unten die Erklaerung zur Zeile unter der Maus
+void DrawFx(HDC dc) {
+    static const wchar_t* const names[6] = { L"Kompressor", L"Bass-Fülle", L"Höhen-Glanz", L"Lautheit", L"Dialog", L"Stereo-Breite" };
+    static const wchar_t* const levels[4] = { L"aus", L"leicht", L"normal", L"stark" };
+    static const wchar_t* const widths[4] = { L"aus", L"breiter", L"sehr breit", L"enger" };
+    static const wchar_t* const hints[6] = {
+        L"Kompressor: gleicht laute und leise Stellen an, gut für Filme und die Nacht. Laute Stellen werden nie lauter als ohne.",
+        L"Bass-Fülle: erzeugt Obertöne aus den Tiefen. Der Bass klingt auf Laptop und kleinen Kopfhörern voll, ohne dass die Tiefen angehoben werden.",
+        L"Höhen-Glanz: frischt dumpfe Aufnahmen mit zarten Obertönen in den Höhen auf. Zu stark kann es zischen.",
+        L"Lautheit: hebt Bass und Höhen an, damit der Klang auch bei leiser Lautstärke voll bleibt.",
+        L"Dialog: hebt die Mitte des Stereobilds und bei 5.1 und 7.1 den Center-Kanal an, damit Stimmen in Filmen deutlicher werden.",
+        L"Stereo-Breite: macht das Stereobild breiter oder enger (bei Mono und im Raumklang ohne Wirkung)." };
+    FillRound(dc, g.fxCard, S(16), kCard, kBorder);
+    DrawText2(dc, g.fHead, kText, { g.fxCard.left + S(20), g.fxCard.top + S(12), g.fxCard.right - S(20), g.fxCard.top + S(38) }, L"Klang-Veredelung");
+    const int hotRow = g.hover >= H_FX && g.hover < H_FX + 24 ? (g.hover - H_FX) / 4 : -1;
+    for (int r = 0; r < 6; ++r) {
+        const int v = std::clamp(FxValue(r), 0, 3);
+        DrawText2(dc, g.fBold, v > 0 ? kText : kTextDim, { g.fxCard.left + S(20), g.fxSeg[r][0].top, g.fxSeg[r][0].left - S(8), g.fxSeg[r][0].bottom }, names[r], DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        for (int k = 0; k < 4; ++k) {
+            const bool act = k == v && v > 0, hot = g.hover == H_FX + r * 4 + k, sel = k == v;
+            FillRound(dc, g.fxSeg[r][k], S(11), act ? kEq : (hot ? kCardHover : Blend(kCard, kBackground, 25)), act ? kEq : (hot ? kBorderHot : (sel ? Blend(kBorder, kEq, 40) : kBorder)));
+            DrawText2(dc, g.fSmall, act ? kOnEq : (sel ? kText : kTextDim), g.fxSeg[r][k], r == 5 ? widths[k] : levels[k], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+    }
+    const int ty = g.fxSeg[5][0].bottom + S(8);
+    DrawText2(dc, g.fSmall, hotRow >= 0 ? kText : kTextDim, { g.fxCard.left + S(20), ty, g.fxCard.right - S(20), g.fxCard.bottom - S(8) },
+              hotRow >= 0 ? std::wstring(hints[hotRow]) : std::wstring(L"Klick auf eine Stufe wählt sie, Maus über eine Zeile zeigt eine Erklärung."), DT_LEFT | DT_TOP | DT_WORDBREAK);
 }
 
 void DrawSwitchCard(HDC dc, const RECT& card, const wchar_t* title, const wchar_t* desc, bool on, bool hot) {
@@ -1238,9 +1297,7 @@ void Paint(HDC dc, const RECT& cr) {
         DrawTile(dc, g.cardBass, L"Bass verstärken", L"Mehr Druck im Bass", g.cfg.bass, g.hover == H_BASS);
         DrawTile(dc, g.cardVoice, L"Sprache klarer", L"Stimmen deutlicher", g.cfg.voice, g.hover == H_VOICE);
         DrawTile(dc, g.cardNight, L"Nachtmodus", L"Leiser für Nachbarn", g.cfg.night, g.hover == H_NIGHT);
-        if (g.cardComp.right > g.cardComp.left)
-            DrawSwitchCard(dc, g.cardComp, L"Kompressor", g.cfg.comp > 0 ? (std::wstring(L"Stufe ") + eq::CompName(g.cfg.comp) + L" – Klick wechselt die Stufe (aus, sanft, normal, stark)").c_str()
-                                                                         : L"Gleicht laute und leise Stellen an – gut für Filme und die Nacht", g.cfg.comp > 0, g.hover == H_COMP);
+        if (g.fxCard.right > g.fxCard.left) DrawFx(dc);
 
         // Profile
         FillRound(dc, g.profCard, S(16), kCard, kBorder);
@@ -1464,7 +1521,7 @@ int HitTest(POINT p) {
     if (PtInRect(&g.cardBass, p)) return H_BASS;
     if (PtInRect(&g.cardVoice, p)) return H_VOICE;
     if (PtInRect(&g.cardNight, p)) return H_NIGHT;
-    if (PtInRect(&g.cardComp, p)) return H_COMP;
+    for (int r = 0; r < 6; ++r) for (int k = 0; k < 4; ++k) if (PtInRect(&g.fxSeg[r][k], p)) return H_FX + r * 4 + k;
     if (PtInRect(&g.confBtn, p)) return H_CONFIGURATOR;
     if (PtInRect(&g.btnAuto, p)) return H_AUTOSTART;
     if (PtInRect(&g.btnKeep, p)) return H_KEEP;
@@ -1550,7 +1607,7 @@ void Activate(int id) {
     else if (id == H_VOICE) { g.cfg.voice = !g.cfg.voice; Changed(); }
     else if (id == H_NIGHT) { g.cfg.night = !g.cfg.night; Changed(); }
     else if (id == H_CROSS) { g.cfg.cross = (eq::ClampCross(g.cfg.cross) + 1) % 4; Changed(); }
-    else if (id == H_COMP) { g.cfg.comp = (eq::ClampComp(g.cfg.comp) + 1) % 4; Changed(); }
+    else if (id >= H_FX && id < H_FX + 24) { FxValue((id - H_FX) / 4) = (id - H_FX) % 4; Changed(); }
     else if (id == H_RESET) { for (int b = 0; b < eq::kBands; ++b) g.cfg.gains[b] = 0; g.cfg.preamp = 0; Changed(); SetStatus(L"Alle Regler auf 0 gesetzt", kTextDim); }
     else if (id >= H_PRESET && id < H_PRESET + eq::PresetCount()) {
         for (int b = 0; b < eq::kBands; ++b) g.cfg.gains[b] = eq::PresetAt(id - H_PRESET).gains[b];
