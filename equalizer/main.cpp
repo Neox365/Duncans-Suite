@@ -30,13 +30,14 @@ using std::min;
 #include "../common/Gfx.h"
 #include "EqCurve.h"
 #include "AppMixer.h"
+#include "AutoEqDialog.h"
 #include "AutoGain.h"
 #include "EqLogic.h"
 #include "FilterEditor.h"
 #include "Spectrum.h"
 
 #ifndef APP_VERSION
-#define APP_VERSION L"0.27.0"   // normalerweise aus CMake
+#define APP_VERSION L"0.28.0"   // normalerweise aus CMake
 #endif
 
 #ifdef _MSC_VER
@@ -426,6 +427,51 @@ void BeginNewProfile() {
     InvalidateRect(g.hwnd, nullptr, FALSE);
 }
 
+// Neues Profil aus einer Vorlage (Film, Musik, Spiele, Nacht): Regler und Veredelungen gesetzt, bekannte Programme gleich zugeordnet
+void CreateTemplateProfile(int t) {
+    if (static_cast<int>(g.profiles.size()) >= eq::kMaxProfiles) { SetStatus(L"Es sind schon sechs Profile vorhanden – bitte erst eines löschen", kOrange); return; }
+    SyncActive();
+    eq::Profile p = g.profiles[static_cast<size_t>(g.active)];       // Korrektur, Balance, Raumklang usw. bleiben
+    p.name = eq::UniqueProfileName(g.profiles, eq::TemplateName(t));
+    if (p.name.empty()) { SetStatus(L"Der Profilname ist ungültig", kOrange); return; }
+    p.device.clear();
+    p.apps.clear();
+    eq::ApplyTemplate(p.s, t);
+    for (const std::wstring& a : eq::TemplateApps(t)) {
+        bool taken = false;
+        for (const eq::Profile& o : g.profiles) for (const std::wstring& x : o.apps) if (x == a) taken = true;
+        if (!taken && p.apps.size() < eq::kMaxProfileApps) p.apps.push_back(a);
+    }
+    g.profiles.push_back(p);
+    g.active = static_cast<int>(g.profiles.size()) - 1;
+    LoadActive();
+    g.delArmed = false;
+    g.appLocked = false;
+    SaveCfg();
+    UpdateTray();
+    SetTimer(g.hwnd, kTimerApply, 150, nullptr);
+    SetStatus(L"Profil „" + p.name + L"“ angelegt" + (p.apps.empty() ? std::wstring(L" – Programme zuordnen über Optionen, Binden") : L" und " + std::to_wstring(p.apps.size()) + L" bekannte Programme zugeordnet (Optionen, Binden)"), kGreen);
+    InvalidateRect(g.hwnd, nullptr, FALSE);
+}
+
+void NewProfileMenu() {
+    if (g.nameEdit) return;
+    if (static_cast<int>(g.profiles.size()) >= eq::kMaxProfiles) { SetStatus(L"Es sind schon sechs Profile vorhanden – bitte erst eines löschen", kOrange); return; }
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, 1, L"Leeres Profil (Kopie der aktuellen Einstellungen) …");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    for (int i = 0; i < eq::TemplateCount(); ++i) {
+        const std::wstring label = std::wstring(L"Vorlage ") + eq::TemplateName(i) + L"  –  " + eq::TemplateHint(i);
+        AppendMenuW(menu, MF_STRING, static_cast<UINT_PTR>(10 + i), label.c_str());
+    }
+    POINT pt{ g.profNew.left, g.profNew.bottom };
+    ClientToScreen(g.hwnd, &pt);
+    const int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_TOPALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, g.hwnd, nullptr);
+    DestroyMenu(menu);
+    if (cmd == 1) BeginNewProfile();
+    else if (cmd >= 10 && cmd < 10 + eq::TemplateCount()) CreateTemplateProfile(cmd - 10);
+}
+
 void FinishNewProfile(bool ok) {
     if (!g.nameEdit) return;
     wchar_t buf[64] = {};
@@ -570,7 +616,21 @@ void ExportProfile() {
     else SetStatus(L"Die Datei konnte nicht geschrieben werden", kRed);
 }
 
-// AutoEq-Korrektur (Kopfhoerer-Entzerrung): ParametricEQ.txt (Preamp/Filter) oder GraphicEQ.txt; ersetzt die bisherige Korrektur des Profils
+// Korrektur-Text (ParametricEQ.txt oder GraphicEQ.txt) pruefen und als Korrektur des Profils uebernehmen
+void ApplyAutoEq(const std::string& text, const std::wstring& what) {
+    int ignored = 0;
+    const std::vector<std::string> lines = eq::ParseFilterFile(text, ignored);
+    if (lines.empty()) { SetStatus(L"In den Daten stehen keine nutzbaren AutoEq-Zeilen (erwartet: Preamp:, Filter: oder GraphicEQ:)", kOrange); return; }
+    const bool replaced = !g.cfg.extra.empty();
+    g.cfg.extra = lines;
+    Changed();
+    std::wstring msg = what + L": " + std::to_wstring(lines.size()) + L" Zeilen übernommen";
+    if (replaced) msg += L" (ersetzt die bisherige Korrektur)";
+    if (ignored) msg += L", " + std::to_wstring(ignored) + L" ignoriert";
+    SetStatus(msg, kGreen);
+}
+
+// AutoEq-Korrektur (Kopfhoerer-Entzerrung) aus einer Datei: ParametricEQ.txt (Preamp/Filter) oder GraphicEQ.txt; ersetzt die bisherige Korrektur des Profils
 void ImportAutoEq() {
     wchar_t file[MAX_PATH] = {};
     OPENFILENAMEW ofn{};
@@ -589,16 +649,17 @@ void ImportAutoEq() {
     DWORD n = 0;
     while (text.size() <= 256 * 1024 && ReadFile(h, buf, sizeof(buf), &n, nullptr) && n) text.append(buf, n);
     CloseHandle(h);
-    int ignored = 0;
-    const std::vector<std::string> lines = eq::ParseFilterFile(text, ignored);
-    if (lines.empty()) { SetStatus(L"In der Datei stehen keine nutzbaren AutoEq-Zeilen (erwartet: Preamp:, Filter: oder GraphicEQ:)", kOrange); return; }
-    const bool replaced = !g.cfg.extra.empty();
-    g.cfg.extra = lines;
-    Changed();
-    std::wstring msg = L"AutoEq: " + std::to_wstring(lines.size()) + L" Zeilen übernommen";
-    if (replaced) msg += L" (ersetzt die bisherige Korrektur)";
-    if (ignored) msg += L", " + std::to_wstring(ignored) + L" ignoriert";
-    SetStatus(msg, kGreen);
+    ApplyAutoEq(text, L"AutoEq");
+}
+
+// AutoEq-Suche: Modell im Verzeichnis suchen, die Korrektur aus dem Internet laden und uebernehmen
+void SearchAutoEq() {
+    std::wstring dir = g.settingsPath;
+    const size_t cut = dir.find_last_of(static_cast<wchar_t>(92));
+    dir = cut == std::wstring::npos ? std::wstring() : dir.substr(0, cut + 1);
+    std::string text;
+    std::wstring label;
+    if (autoeq::RunSearchDialog(g.hwnd, g.fBody, g.dpi, dir + L"autoeq-liste.txt", text, label)) ApplyAutoEq(text, L"AutoEq " + label);
 }
 
 void ImportProfile() {
@@ -818,7 +879,8 @@ void OptionsMenu() {
     AppendMenuW(menu, MF_STRING, 1, L"Binden …");
     AppendMenuW(menu, MF_STRING | (SoundActive() ? MF_CHECKED : 0), 2, L"Klang …");
     AppendMenuW(menu, MF_STRING, 3, L"Teilen …");
-    AppendMenuW(menu, MF_STRING, 4, L"AutoEq-Kurve laden …");
+    AppendMenuW(menu, MF_STRING, 7, L"AutoEq-Suche: Kopfhörer-Modell …");
+    AppendMenuW(menu, MF_STRING, 4, L"AutoEq-Datei laden …");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (g.cfg.subsonic ? MF_CHECKED : 0), 6, L"Tiefen-Schutzfilter (alles unter 30 Hz weg)");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -831,6 +893,7 @@ void OptionsMenu() {
     else if (cmd == 2) SoundMenu();
     else if (cmd == 3) ShareMenu();
     else if (cmd == 4) ImportAutoEq();
+    else if (cmd == 7) SearchAutoEq();
     else if (cmd == 6) { g.cfg.subsonic = !g.cfg.subsonic; Changed(); }
     else if (cmd == 5) {
         const std::wstring q = L"Profil „" + g.profiles[static_cast<size_t>(g.active)].name + L"“ wirklich löschen?";
@@ -1629,7 +1692,7 @@ void Activate(int id) {
         SetStatus(g.cfg.keepRunning ? L"Schließen des Fensters lässt den Equalizer im Infobereich weiterlaufen" : L"Schließen des Fensters beendet den Equalizer", kTextDim);
         Layout();
     }
-    else if (id == H_PROFNEW) BeginNewProfile();
+    else if (id == H_PROFNEW) NewProfileMenu();
     else if (id == H_OPTIONS) OptionsMenu();
     else if (id == H_BIND) BindMenu();
     else if (id == H_IMPORT) SoundMenu();

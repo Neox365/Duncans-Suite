@@ -125,6 +125,14 @@ std::vector<std::string> ParseFilterFile(const std::string& text, int& ignored);
 // bevorzugte Profil (preferred, meist das gerade aktive) passend, gewinnt es. -1, wenn keines passt.
 int ProfileForApps(const std::vector<Profile>& list, const std::vector<std::wstring>& activeKeys, int preferred);
 constexpr size_t kMaxProfileApps = 8;
+
+// Profil-Vorlagen: fertige Einstellungen fuer typische Faelle (Film, Musik, Spiele, Nacht). Beim Anlegen werden Regler und Veredelungen gesetzt,
+// Korrektur (AutoEq), Balance, Raumklang usw. bleiben wie im aktuellen Profil. TemplateApps: bekannte Programme dazu (Dateiname ohne .exe, klein).
+int TemplateCount();
+const wchar_t* TemplateName(int index);
+const wchar_t* TemplateHint(int index);
+void ApplyTemplate(Settings& s, int index);
+std::vector<std::wstring> TemplateApps(int index);
 // Auch eine einzelne "GraphicEQ: 20 -1.5; 25 ..."-Zeile (AutoEq GraphicEQ.txt) wird uebernommen.
 
 // Fuer den A/B-Vergleich: Einstellungen "Original hoeren", nur mit der Vorverstaerkung (ungefaehr gleich laut wie mit Equalizer)

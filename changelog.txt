@@ -5,6 +5,10 @@
 # (tools\PublishModule.ps1 lädt diese Datei bei jedem Programm-Release hoch).
 
 [DuncansEqualizer.exe]
+## 0.28.0 | 2026-12-06
+- Neu: AutoEq-Suche. Im Menü „Optionen“ der Profile öffnet „AutoEq-Suche: Kopfhörer-Modell …“ ein Fenster: Modell eintippen (zum Beispiel „HD 650“), in der Liste wählen, „Übernehmen“. Der Equalizer lädt die passende Korrektur aus dem öffentlichen AutoEq-Verzeichnis (knapp 9.000 Kopfhörer und In-Ears) und setzt sie als Korrektur des Profils; die bisherige wird ersetzt. Die Messung von oratory1990 steht meist oben und gilt als besonders zuverlässig. Dafür braucht es Internet, nur beim Suchen; die Liste wird 14 Tage zwischengespeichert. Die Datei-Variante heißt jetzt „AutoEq-Datei laden …“.
+- Neu: Profil-Vorlagen. Der Knopf „+ Neu“ bietet jetzt neben dem leeren Profil die Vorlagen Film (Film-Klang, Kompressor leicht, Dialog normal), Musik (Musik-Klang, Bass-Fülle leicht), Spiele (Spiele-Klang, Stereo-Breite breiter) und Nacht (Nachtmodus, Kompressor normal, Tiefen-Schutz, Lautheit leicht). Korrektur, Balance und Raumklang bleiben wie im aktuellen Profil. Bei Film und Musik werden gängige Player gleich zugeordnet (VLC, MPC, PotPlayer, Kodi; Spotify, iTunes, foobar2000, MusicBee, AIMP, Tidal, Deezer, Winamp), soweit sie nicht schon zu einem anderen Profil gehören. Läuft eines dieser Programme, wählt der Equalizer das Profil von selbst und kehrt danach zurück; weitere Programme ordnest du wie bisher über Optionen, Binden zu.
+
 ## 0.27.0 | 2026-12-06
 - Neu: Karte „Klang-Veredelung“ in der rechten Spalte. Jede Zeile hat vier Stufen zum direkten Anklicken (aus, leicht, normal, stark); ein Hinweis unten erklärt die Zeile unter der Maus. Alle Stufen werden gespeichert und gehören zu jedem Profil.
 - Neu: „Bass-Fülle“. Sie hebt die Tiefen nicht an, sondern erzeugt aus ihnen (unter etwa 110 Hz) leise Obertöne zwischen 100 und 400 Hz. Das Gehör ergänzt dazu den Grundton, und der Bass klingt auch auf Laptop-Lautsprechern und kleinen Kopfhörern voll. Tiefen und Mitten bleiben unverändert.
