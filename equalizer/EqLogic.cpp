@@ -189,6 +189,25 @@ int TotalPreampDb(const Settings& s)
 }
 
 const wchar_t* const kIrCopyName = L"duncans-ir.wav";
+const wchar_t* const kCompDllName = L"DuncansComp.dll";
+const wchar_t* const kCompIniName = L"duncans-comp.ini";
+static std::string g_compDll;
+void SetCompDll(const void* data, size_t size) { g_compDll.assign(static_cast<const char*>(data), data ? size : 0); }
+int ClampComp(int level) { return level < 0 || level > 3 ? 0 : level; }
+const wchar_t* CompName(int level)
+{
+    static const wchar_t* const n[4] = { L"aus", L"sanft", L"normal", L"stark" };
+    return n[ClampComp(level)];
+}
+std::string CompIniText(int level)
+{
+    // Schwelle (dB), Verhaeltnis, Attack (ms), Release (ms), Ausgleich (dB), Decke (dB)
+    static const double v[4][6] = { { -24, 1, 10, 250, 0, 0 }, { -26, 2.0, 20, 400, 3, -2 }, { -30, 3.0, 10, 300, 7, -2 }, { -34, 4.0, 5, 250, 11, -2 } };   // Ausgleich so gewaehlt, dass laute Stellen nie lauter werden als ohne Kompressor, nur leise kommen hoch
+    const double* p = v[ClampComp(level)];
+    char b[256];
+    snprintf(b, sizeof b, "threshold=%g\r\nratio=%g\r\nattack=%g\r\nrelease=%g\r\nmakeup=%g\r\nceiling=%g\r\nbypass=%d\r\n", p[0], p[1], p[2], p[3], p[4], p[5], level <= 0 ? 1 : 0);
+    return b;
+}
 const wchar_t* const kStageIrName = L"duncans-room.wav";
 const wchar_t* const kStageFxName = L"duncans-room-fx.wav";
 
@@ -256,7 +275,7 @@ std::string MicDeviceKey(const std::wstring& name)
     return best.size() >= 3 && best.size() <= 64 ? best : std::string();
 }
 
-static std::string BuildMain(const Settings& s, const std::string& irFile, const std::string& stageFile, const std::string& fxFile);
+static std::string BuildMain(const Settings& s, const std::string& irFile, const std::string& stageFile, const std::string& fxFile, const std::string& compFile);
 
 // "an,raum,breite,crossfeed,tiefe" als Text speichern und wieder lesen (falsche Werte werden begrenzt)
 static std::string StageText(const StageSettings& in)
@@ -282,9 +301,9 @@ static void ParseStage(const std::string& val, StageSettings& out)
     ClampStage(out);
 }
 
-std::string BuildConfig(const Settings& s, const std::string& irFile, const std::string& stageFile, const std::string& fxFile)
+std::string BuildConfig(const Settings& s, const std::string& irFile, const std::string& stageFile, const std::string& fxFile, const std::string& compFile)
 {
-    std::string t = BuildMain(s, irFile, stageFile, fxFile);
+    std::string t = BuildMain(s, irFile, stageFile, fxFile, compFile);
     const std::string key = MicDeviceKey(s.micDevice);
     if (s.micMode >= 1 && s.micMode <= 3 && !key.empty())          // eigener Abschnitt nur fuer das Mikrofon; "Device: all" beendet ihn
     {
@@ -333,7 +352,7 @@ std::vector<std::wstring> CaptureDeviceNames()
     return out;
 }
 
-static std::string BuildMain(const Settings& s, const std::string& irFile, const std::string& stageFile, const std::string& fxFile)
+static std::string BuildMain(const Settings& s, const std::string& irFile, const std::string& stageFile, const std::string& fxFile, const std::string& compFile)
 {
     std::string t = "# Duncan's Equalizer - wird automatisch erzeugt, bitte nicht von Hand aendern\r\n";
     if (!s.enabled)
@@ -345,8 +364,9 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
     const int balance = std::clamp(s.balance, -kMaxBalance, kMaxBalance);
     const int delay = std::clamp(s.delay, -kMaxDelay, kMaxDelay);
     const bool useIr = !irFile.empty() && IsSafeConfigPath(irFile);
+    const bool useComp = ClampComp(s.comp) > 0 && !compFile.empty() && IsSafeConfigPath(compFile);
     const bool useStage = !stageFile.empty() && IsSafeConfigPath(stageFile) && StageActive(s.stage);
-    if (!anyBand && !s.bass && !s.voice && !s.night && s.extra.empty() && s.preamp == 0 && balance == 0 && delay == 0 && !s.mono && !useIr && !useStage)
+    if (!anyBand && !s.bass && !s.voice && !s.night && s.extra.empty() && s.preamp == 0 && balance == 0 && delay == 0 && !s.mono && !useIr && !useStage && !useComp)
         return t + "# Alle Regler stehen auf 0\r\n";
     if (TotalPreampDb(s) != 0)
         t += "Preamp: " + Num(TotalPreampDb(s)) + " dB\r\n";
@@ -441,6 +461,8 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
         t += std::string("Channel: ") + (balance < 0 ? "R" : "L") + "\r\nPreamp: -" + Num(std::abs(balance)) + " dB\r\nChannel: all\r\n";
     if (delay != 0)                                                          // die Seite, die spaeter kommen soll, wird verzoegert
         t += std::string("Channel: ") + (delay < 0 ? "L" : "R") + "\r\nDelay: " + Num(std::abs(delay)) + " ms\r\nChannel: all\r\n";
+    if (useComp)                                                             // Kompressor zuletzt: gleicht den fertigen Klang an
+        t += "Channel: L R\r\nVSTPlugin: Library \"" + compFile + "\"\r\nChannel: all\r\n";
     return t;
 }
 
@@ -461,7 +483,7 @@ std::wstring SettingsPath()
 bool SaveSettings(const Settings& s, const std::wstring& path)
 {
     std::string t = std::string("enabled=") + (s.enabled ? "1" : "0") + "\r\nkeeprunning=" + (s.keepRunning ? "1" : "0") + "\r\nhotkeys=" + (s.hotkeys ? "1" : "0") + "\r\nspectrum=" + (s.spectrum ? "1" : "0") + "\r\nautogain=" + (s.autoGain ? "1" : "0") + "\r\nbass=" + (s.bass ? "1" : "0") +
-                    "\r\nvoice=" + (s.voice ? "1" : "0") + "\r\nnight=" + (s.night ? "1" : "0") + "\r\nbalance=" + Num(std::clamp(s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(s.delay, -kMaxDelay, kMaxDelay)) + "\r\nmic=" + Num(s.micMode) + "\r\nmicdevice=" + ToUtf8(s.micDevice) + "\r\nir=" + ToUtf8(s.irPath) + "\r\nstage=" + StageText(s.stage) + "\r\ngains=";
+                    "\r\nvoice=" + (s.voice ? "1" : "0") + "\r\nnight=" + (s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(s.comp)) + "\r\nbalance=" + Num(std::clamp(s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(s.delay, -kMaxDelay, kMaxDelay)) + "\r\nmic=" + Num(s.micMode) + "\r\nmicdevice=" + ToUtf8(s.micDevice) + "\r\nir=" + ToUtf8(s.irPath) + "\r\nstage=" + StageText(s.stage) + "\r\ngains=";
     for (int b = 0; b < kBands; ++b)
         t += (b ? "," : "") + Num(ClampGain(s.gains[b]));
     t += "\r\n";
@@ -494,6 +516,7 @@ bool LoadSettings(Settings& s, const std::wstring& path)
         else if (key == "bass") s.bass = val == "1";
         else if (key == "voice") s.voice = val == "1";
         else if (key == "night") s.night = val == "1";
+        else if (key == "comp") s.comp = ClampComp(std::atoi(val.c_str()));
         else if (key == "balance") s.balance = std::clamp(std::atoi(val.c_str()), -kMaxBalance, kMaxBalance);
         else if (key == "mono") s.mono = val == "1";
         else if (key == "delay") s.delay = std::clamp(std::atoi(val.c_str()), -kMaxDelay, kMaxDelay);
@@ -623,8 +646,40 @@ ApplyResult ApplyToDir(const std::wstring& installDir, const Settings& s)
             DeleteFileW(dest.c_str());
     }
 
+    // 0d. Kompressor: Plugin in den VST-Ordner von APO legen (nur wenn es fehlt oder anders ist) und die Stufe als Einstellungsdatei schreiben
+    std::string compAbs;
+    if (s.enabled && ClampComp(s.comp) > 0 && !g_compDll.empty())
+    {
+        const std::wstring vstDir = installDir + L"\\VSTPlugins";
+        CreateDirectoryW(vstDir.c_str(), nullptr);
+        const std::wstring dll = vstDir + L"\\" + kCompDllName;
+        std::string have;
+        if (!ReadFileBytes(dll, have) || have != g_compDll)
+        {
+            const DWORD e = WriteFileBytes(dll, g_compDll);
+            if (e == ERROR_ACCESS_DENIED)
+                return ApplyResult::AccessDenied;
+            if (e && e != ERROR_SHARING_VIOLATION)      // laeuft das alte Plugin noch im Audiodienst, bleibt es bis zum naechsten Mal
+                return ApplyResult::Failed;
+        }
+        const std::string ini = CompIniText(s.comp);
+        std::string haveIni;
+        if (!ReadFileBytes(cfgDir + L"\\" + kCompIniName, haveIni) || haveIni != ini)
+        {
+            const DWORD e = WriteFileBytes(cfgDir + L"\\" + kCompIniName, ini);
+            if (e)
+                return e == ERROR_ACCESS_DENIED ? ApplyResult::AccessDenied : ApplyResult::Failed;
+        }
+        bool ascii = true;
+        for (wchar_t c : dll)
+            if (c > 126 || c < 32)
+                ascii = false;
+        if (ascii)
+            compAbs = ToUtf8(dll);
+    }
+
     // 1. unsere Datei
-    DWORD err = WriteFileBytes(cfgDir + L"\\" + kConfigFile, BuildConfig(s, irAbs, stageAbs, fxAbs));
+    DWORD err = WriteFileBytes(cfgDir + L"\\" + kConfigFile, BuildConfig(s, irAbs, stageAbs, fxAbs, compAbs));
     if (err == ERROR_ACCESS_DENIED || err == ERROR_SHARING_VIOLATION)
         return err == ERROR_ACCESS_DENIED ? ApplyResult::AccessDenied : ApplyResult::Failed;
     if (err)
@@ -741,7 +796,7 @@ int ProfileForApps(const std::vector<Profile>& list, const std::vector<std::wstr
 static std::string ProfileBlock(const Profile& p, bool withDevice)
 {
     std::string t = "[profile]\r\nname=" + ToUtf8(p.name) + "\r\ndevice=" + (withDevice ? ToUtf8(p.device) : std::string()) + "\r\napps=" + (withDevice ? AppsLine(p) : std::string()) + "\r\nbass=" + (p.s.bass ? "1" : "0") +
-                    "\r\nvoice=" + (p.s.voice ? "1" : "0") + "\r\nnight=" + (p.s.night ? "1" : "0") + "\r\nbalance=" + Num(std::clamp(p.s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (p.s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(p.s.delay, -kMaxDelay, kMaxDelay)) +
+                    "\r\nvoice=" + (p.s.voice ? "1" : "0") + "\r\nnight=" + (p.s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(p.s.comp)) + "\r\nbalance=" + Num(std::clamp(p.s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (p.s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(p.s.delay, -kMaxDelay, kMaxDelay)) +
                     (withDevice && !p.s.irPath.empty() ? "\r\nir=" + ToUtf8(p.s.irPath) : std::string()) + "\r\nstage=" + StageText(p.s.stage) + "\r\npreamp=" + Num(std::clamp(p.s.preamp, -kMaxGain, kMaxGain)) + "\r\ngains=";
     for (int b = 0; b < kBands; ++b)
         t += (b ? "," : "") + Num(ClampGain(p.s.gains[b]));
@@ -865,6 +920,7 @@ bool ParseProfiles(const std::string& data, std::vector<Profile>& list, int& act
         else if (key == "bass") p.s.bass = val == "1";
         else if (key == "voice") p.s.voice = val == "1";
         else if (key == "night") p.s.night = val == "1";
+        else if (key == "comp") p.s.comp = ClampComp(std::atoi(val.c_str()));
         else if (key == "balance") p.s.balance = std::clamp(std::atoi(val.c_str()), -kMaxBalance, kMaxBalance);
         else if (key == "mono") p.s.mono = val == "1";
         else if (key == "delay") p.s.delay = std::clamp(std::atoi(val.c_str()), -kMaxDelay, kMaxDelay);

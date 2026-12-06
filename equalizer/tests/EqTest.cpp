@@ -69,6 +69,18 @@ int main()
         const std::string nt = BuildConfig(n);
         CHECK(nt.find("LSC Fc 150 Hz Gain -6 dB") != std::string::npos && nt.find("HSC Fc 7000 Hz Gain -3 dB") != std::string::npos && PreampDb(n) == -2);
         Settings off2; off2.enabled = true; CHECK(BuildConfig(off2).find("150 Hz") == std::string::npos);
+        {   // Kompressor: Plugin-Zeile nur mit Stufe und sicherem Pfad, am Ende der Datei; Stufen werden gespeichert
+            Settings c; c.enabled = true; c.comp = 2;
+            const std::string dll = "C:\\Program Files\\EqualizerAPO\\VSTPlugins\\DuncansComp.dll";
+            const std::string ct = BuildConfig(c, "", "", "", dll);
+            CHECK(ct.find("VSTPlugin: Library \"" + dll + "\"") != std::string::npos && ct.find("Channel: L R") != std::string::npos);
+            CHECK(BuildConfig(c).find("VSTPlugin") == std::string::npos);                                   // ohne Plugin-Pfad nichts
+            c.comp = 0; CHECK(BuildConfig(c, "", "", "", dll).find("VSTPlugin") == std::string::npos);    // Stufe aus
+            c.comp = 1; CHECK(BuildConfig(c, "", "", "", "C:\\q\"y.dll").find("VSTPlugin") == std::string::npos);   // unsicherer Pfad
+            CHECK(ClampComp(-1) == 0 && ClampComp(3) == 3 && ClampComp(4) == 0 && std::wstring(CompName(2)) == L"normal");
+            CHECK(CompIniText(3).find("ratio=4") != std::string::npos && CompIniText(1).find("bypass=0") != std::string::npos);
+            Settings cs; cs.enabled = true; cs.comp = 3; const std::wstring cf = L"eqcomp.tmp"; Settings cl; CHECK(SaveSettings(cs, cf) && LoadSettings(cl, cf) && cl.comp == 3); DeleteFileW(cf.c_str());
+        }
         const std::wstring nf = std::wstring(L"eqnight.tmp"); Settings nl; CHECK(SaveSettings(n, nf) && LoadSettings(nl, nf) && nl.night); DeleteFileW(nf.c_str());
     }
 
