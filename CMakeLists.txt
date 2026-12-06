@@ -10,7 +10,7 @@ set(OFFICE_VER "0.9.1")
 set(QUICKCONVERT_VER "0.4.3")
 set(BOOST_VER "0.14.0")
 set(CLIP_VER "0.7.2")
-set(EQUALIZER_VER "0.28.0")
+set(EQUALIZER_VER "0.29.0")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -289,6 +289,8 @@ add_executable(DuncansEqualizer WIN32
     equalizer/FilterEditor.cpp
     equalizer/AutoEqSearch.cpp
     equalizer/AutoEqDialog.cpp
+    equalizer/RoomMeasure.cpp
+    equalizer/RoomDialog.cpp
     src/Icons.cpp
     resources/equalizer.rc
 )

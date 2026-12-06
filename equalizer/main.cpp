@@ -31,13 +31,14 @@ using std::min;
 #include "EqCurve.h"
 #include "AppMixer.h"
 #include "AutoEqDialog.h"
+#include "RoomDialog.h"
 #include "AutoGain.h"
 #include "EqLogic.h"
 #include "FilterEditor.h"
 #include "Spectrum.h"
 
 #ifndef APP_VERSION
-#define APP_VERSION L"0.28.0"   // normalerweise aus CMake
+#define APP_VERSION L"0.29.0"   // normalerweise aus CMake
 #endif
 
 #ifdef _MSC_VER
@@ -120,6 +121,7 @@ struct App {
     std::wstring appSig, appLockSig;               // welche zugeordneten Programme gerade spielen (zum Erkennen von Aenderungen)
     bool abStage = false;                          // A/B: gerade wird ohne Raumklang gespielt (Equalizer bleibt)
     RECT stageAB{};
+    bool roomMeasuring = false;                    // Raum-Messung laeuft: der Equalizer bleibt aus, auch wenn das Fenster den Fokus verliert
     bool abBypass = false;                         // A/B: gerade wird das Original (ohne Equalizer) gespielt
     RECT fxSeg[6][4]{};                            // Veredelungen: sechs Zeilen mit je vier Stufen-Knoepfen
     int mixVisible = 4;                            // so viele Programmzeilen passen in die Karte
@@ -652,6 +654,23 @@ void ImportAutoEq() {
     ApplyAutoEq(text, L"AutoEq");
 }
 
+// Raum-Messung: Sweep ueber die Lautsprecher abspielen, mit dem Mikrofon aufnehmen, Korrektur berechnen und als Korrektur des Profils uebernehmen
+void MeasureRoom() {
+    if (g.installDir.empty()) { SetStatus(L"Equalizer APO fehlt noch", kOrange); return; }
+    const std::vector<std::wstring> mics = eq::CaptureDeviceNames();
+    std::vector<std::string> lines;
+    auto bypass = [](bool on) { g.roomMeasuring = on; g.abBypass = on; ApplyNow(); };       // waehrend der Messung: Original ohne Equalizer
+    const bool had = !g.cfg.extra.empty();
+    const bool ok = room::RunRoomDialog(g.hwnd, g.fBody, g.dpi, mics, g.cfg.micDevice, bypass, had, lines);
+    g.roomMeasuring = false;
+    if (g.abBypass) { g.abBypass = false; ApplyNow(); }
+    if (ok) {
+        std::string text;
+        for (const std::string& l : lines) text += l + "\n";
+        ApplyAutoEq(text, L"Raum-Messung");
+    }
+}
+
 // AutoEq-Suche: Modell im Verzeichnis suchen, die Korrektur aus dem Internet laden und uebernehmen
 void SearchAutoEq() {
     std::wstring dir = g.settingsPath;
@@ -879,6 +898,7 @@ void OptionsMenu() {
     AppendMenuW(menu, MF_STRING, 1, L"Binden …");
     AppendMenuW(menu, MF_STRING | (SoundActive() ? MF_CHECKED : 0), 2, L"Klang …");
     AppendMenuW(menu, MF_STRING, 3, L"Teilen …");
+    AppendMenuW(menu, MF_STRING, 8, L"Raum-Messung (Mikrofon): Lautsprecher und Raum ausgleichen …");
     AppendMenuW(menu, MF_STRING, 7, L"AutoEq-Suche: Kopfhörer-Modell …");
     AppendMenuW(menu, MF_STRING, 4, L"AutoEq-Datei laden …");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -894,6 +914,7 @@ void OptionsMenu() {
     else if (cmd == 3) ShareMenu();
     else if (cmd == 4) ImportAutoEq();
     else if (cmd == 7) SearchAutoEq();
+    else if (cmd == 8) MeasureRoom();
     else if (cmd == 6) { g.cfg.subsonic = !g.cfg.subsonic; Changed(); }
     else if (cmd == 5) {
         const std::wstring q = L"Profil „" + g.profiles[static_cast<size_t>(g.active)].name + L"“ wirklich löschen?";
@@ -1758,7 +1779,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CAPTURECHANGED:
-        if ((g.abBypass || g.abStage) && reinterpret_cast<HWND>(lp) != hwnd) { g.abBypass = false; g.abStage = false; ApplyNow(); }   // Fokus weg beim Halten: sicher zurueck
+        if (!g.roomMeasuring && (g.abBypass || g.abStage) && reinterpret_cast<HWND>(lp) != hwnd) { g.abBypass = false; g.abStage = false; ApplyNow(); }   // Fokus weg beim Halten: sicher zurueck
         return 0;
     case WM_MOUSELEAVE: g.tracking = false; g.hover = H_NONE; g.mx = g.my = -1; InvalidateRect(hwnd, nullptr, FALSE); return 0;
     case WM_SETCURSOR:
