@@ -86,4 +86,96 @@ private:
     double grDb_ = 0.0, lim_ = 1.0;
 };
 
+// Bass-Fuelle (Bass-Enhancer): Aus den tiefen Toenen (unter ca. 110 Hz) werden Obertoene erzeugt und leise dazugemischt.
+// Das Gehoer ergaenzt dazu den Grundton, der Bass klingt auch auf kleinen Lautsprechern und Kopfhoerern voll, ohne dass die Tiefen angehoben werden.
+// Ablauf: Mono-Tiefen -> auf gleichen Pegel normieren -> weich verzerren (ungerade und gerade Obertoene) -> mit dem echten Pegel zurueckskalieren
+// -> Band 100 ... 400 Hz (Hochpass 4. Ordnung, der Grundton bleibt draussen) -> zu beiden Kanaelen addieren. Das Original bleibt unveraendert, nur die Obertoene kommen dazu.
+struct Biquad {
+    double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+    void Lowpass(double fs, double fc, double q = 0.70710678) { Set(fs, fc, q, false); }
+    void Highpass(double fs, double fc, double q = 0.70710678) { Set(fs, fc, q, true); }
+    void Reset() { z1 = z2 = 0; }
+    double Tick(double x)
+    {
+        const double y = b0 * x + z1;
+        z1 = b1 * x - a1 * y + z2;
+        z2 = b2 * x - a2 * y;
+        return y;
+    }
+private:
+    void Set(double fs, double fc, double q, bool high)
+    {
+        const double w = 2.0 * 3.14159265358979 * std::min(fc, fs * 0.45) / fs, c = std::cos(w), al = std::sin(w) / (2.0 * q), a0 = 1.0 + al;
+        const double h = high ? (1.0 + c) / 2.0 : (1.0 - c) / 2.0;
+        b0 = h / a0; b1 = (high ? -(1.0 + c) : (1.0 - c)) / a0; b2 = h / a0;
+        a1 = -2.0 * c / a0; a2 = (1.0 - al) / a0;
+    }
+};
+
+class BassEnhancer {
+public:
+    void SetSampleRate(double sr) { fs_ = std::max(8000.0, sr); Update(); }
+    void SetAmount(double a) { amount_ = std::clamp(a, 0.0, 1.0); }       // 0 = aus, 1 = stark
+    double Amount() const { return amount_; }
+    void Reset() { lpIn_.Reset(); hp_.Reset(); hp2_.Reset(); lpOut_.Reset(); env_ = 0.0; }
+
+    // Verarbeitet n Abtastwerte in place; r = nullptr oder r == l: nur ein Kanal
+    void Process(float* l, float* r, int n)
+    {
+        if (amount_ <= 0.0) return;
+        const bool two = r && r != l;
+        for (int i = 0; i < n; ++i) {
+            const double m = two ? 0.5 * (static_cast<double>(l[i]) + static_cast<double>(r[i])) : static_cast<double>(l[i]);
+            const double low = lpIn_.Tick(m);
+            const double a = std::fabs(low);
+            env_ = (a > env_ ? atk_ : rel_) * env_ + (1.0 - (a > env_ ? atk_ : rel_)) * a;
+            const double xn = std::clamp(low / std::max(env_, 0.02), -3.0, 3.0);          // auf gleichen Pegel gebracht: Obertoene auch bei leisem Bass
+            const double y = (std::tanh(2.0 * xn) + 0.35 * std::fabs(xn)) * env_;          // ungerade und gerade Obertoene, wieder so laut wie der echte Bass
+            const double h = lpOut_.Tick(hp2_.Tick(hp_.Tick(y))) * amount_;
+            l[i] = static_cast<float>(l[i] + h);
+            if (two) r[i] = static_cast<float>(r[i] + h);
+        }
+    }
+
+private:
+    void Update()
+    {
+        lpIn_.Lowpass(fs_, 110.0); hp_.Highpass(fs_, 100.0); hp2_.Highpass(fs_, 100.0); lpOut_.Lowpass(fs_, 400.0);
+        atk_ = std::exp(-1.0 / (0.004 * fs_));
+        rel_ = std::exp(-1.0 / (0.080 * fs_));
+    }
+    double fs_ = 48000.0, amount_ = 0.0, atk_ = 0.0, rel_ = 0.0, env_ = 0.0;
+    Biquad lpIn_, hp_, hp2_, lpOut_;
+};
+
+// Hoehen-Glanz (Exciter): Die Hoehen ab ca. 5 kHz werden gleichgerichtet (das erzeugt gerade Obertoene bei der doppelten Frequenz), nur der Teil
+// ueber ca. 7 kHz bleibt uebrig und wird leise zum Original addiert. Dumpfe Aufnahmen bekommen so wieder "Luft"; arbeitet je Kanal, der Pegel folgt den Hoehen.
+class AirExciter {
+public:
+    void SetSampleRate(double sr) { fs_ = std::max(8000.0, sr); Update(); }
+    void SetAmount(double a) { amount_ = std::clamp(a, 0.0, 1.0); }      // 0 = aus, 1 = stark
+    double Amount() const { return amount_; }
+    void Reset() { for (int c = 0; c < 2; ++c) { in_[c].Reset(); o1_[c].Reset(); o2_[c].Reset(); } }
+
+    void Process(float* l, float* r, int n)
+    {
+        if (amount_ <= 0.0) return;
+        for (int i = 0; i < n; ++i) {
+            l[i] = static_cast<float>(l[i] + One(0, l[i]));
+            if (r && r != l) r[i] = static_cast<float>(r[i] + One(1, r[i]));
+        }
+    }
+
+private:
+    double One(int c, double x)
+    {
+        const double hp = in_[c].Tick(x);
+        const double h = o2_[c].Tick(o1_[c].Tick(std::fabs(hp)));          // Betrag: gerade Obertoene; Hochpass 4. Ordnung: nur das Obere bleibt
+        return h * amount_ * 1.2;
+    }
+    void Update() { for (int c = 0; c < 2; ++c) { in_[c].Highpass(fs_, 5000.0); o1_[c].Highpass(fs_, 7000.0); o2_[c].Highpass(fs_, 7000.0); } }
+    double fs_ = 48000.0, amount_ = 0.0;
+    Biquad in_[2], o1_[2], o2_[2];
+};
+
 }  // namespace compdsp

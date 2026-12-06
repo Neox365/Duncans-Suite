@@ -5,6 +5,18 @@
 # (tools\PublishModule.ps1 lädt diese Datei bei jedem Programm-Release hoch).
 
 [DuncansEqualizer.exe]
+## 0.27.0 | 2026-12-06
+- Neu: Karte „Klang-Veredelung“ in der rechten Spalte. Jede Zeile hat vier Stufen zum direkten Anklicken (aus, leicht, normal, stark); ein Hinweis unten erklärt die Zeile unter der Maus. Alle Stufen werden gespeichert und gehören zu jedem Profil.
+- Neu: „Bass-Fülle“. Sie hebt die Tiefen nicht an, sondern erzeugt aus ihnen (unter etwa 110 Hz) leise Obertöne zwischen 100 und 400 Hz. Das Gehör ergänzt dazu den Grundton, und der Bass klingt auch auf Laptop-Lautsprechern und kleinen Kopfhörern voll. Tiefen und Mitten bleiben unverändert.
+- Neu: „Höhen-Glanz“. Zarte Obertöne über etwa 7 kHz frischen dumpfe Aufnahmen und verlustbehaftete Streams auf. Bei „stark“ kann es auf manchen Aufnahmen zischen, dann eine Stufe niedriger wählen.
+- Neu: „Lautheit“. Hebt Bass (unter 100 Hz) und Höhen (über 8 kHz) an, damit der Klang auch bei leiser Lautstärke voll bleibt. Die Mitten bleiben.
+- Neu: „Dialog“. Hebt die Mitte des Stereobilds bei 1,8 kHz an, wo die Stimmen liegen, und bei 5.1 und 7.1 zusätzlich den Center-Kanal. Anders als „Sprache klarer“ trennt das die Stimmen vom Rest.
+- Neu: „Stereo-Breite“ mit den Stufen aus, breiter, sehr breit und enger. Bei Mono und im Raumklang ohne Wirkung.
+- Neu: „Tiefen-Schutzfilter“ im Menü „Optionen“ der Profile. Er schneidet unhörbares Dröhnen unter 30 Hz ab und schont kleine Lautsprecher.
+- Bass-Fülle und Höhen-Glanz stecken im eigenen Plugin (wie der Kompressor, nichts zum Herunterladen); sie wirken vor dem Kompressor, und ein Begrenzer fängt Spitzen ab. Der Equalizer senkt die Gesamtlautstärke je nach Stufe um einige dB ab, damit nichts übersteuert.
+- Der Kompressor ist jetzt eine Zeile in der Karte Klang-Veredelung statt einer eigenen Karte; die Stufen heißen aus, leicht, normal und stark (vorher sanft).
+- Behoben: Ein Klick auf die Voreinstellung „Flach“ oder „Bass“ schaltete versehentlich den Crossfeed um (zwei Schaltflächen teilten sich dieselbe interne Nummer). Das ist jetzt getrennt.
+
 ## 0.26.0 | 2026-12-06
 - Neu: Schalter „Crossfeed“ auf der Seite „Raumklang“ (unten rechts) mit den Stufen aus, leicht, normal und stark (Klick wechselt die Stufe). Auf Kopfhörern hört jedes Ohr sonst nur seine Seite, die Musik klingt „mitten im Kopf“ und ermüdet bei langem Hören. Crossfeed mischt die tiefen Töne (unter etwa 700 Hz) teilweise auf das jeweils andere Ohr, so wie es bei Lautsprechern von selbst passiert. Das Stereobild wird natürlicher und entspannter, die Höhen und die Ortung bleiben erhalten. Die Stufen senken den Unterschied zwischen links und rechts bei den Tiefen um 3, 6 oder 9 dB, die Lautstärke steigt dabei nie. Bei Mono und im Raumklang ist Crossfeed überflüssig und wird automatisch ausgelassen. Der Schalter wird gespeichert und gehört zu jedem Profil.
 - Aufgeräumt: Die Seite „Equalizer“ ist deutlich übersichtlicher. Das doppelte Frequenzgang-Diagramm und die Karte mit Stärkster Anhebung und Absenkung sind weg (die Kurve liegt ja schon über den Reglern; damit entfällt auch der Spektrum-Schalter). Unter den Reglern stehen nur noch die drei Schnell-Schalter Bass, Sprache und Nachtmodus als Kacheln, deren Texte nicht mehr abgeschnitten werden. In den Profilen zeigt die Karte nur noch die Profil-Schaltflächen und „+ Neu“; Binden, Klang, Teilen, AutoEq und Löschen stecken im Menü „Optionen“ (Löschen fragt vorher nach). Die rechte Spalte gehört jetzt allein der Auto-Lautstärke, dem Kompressor und den Programmen, mit größeren Zeilen und Platz für mehr laufende Apps.
