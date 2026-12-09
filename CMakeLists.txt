@@ -294,6 +294,10 @@ target_link_libraries(DuncansEqualizer PRIVATE user32 gdi32 shell32 ole32 dwmapi
 add_dependencies(DuncansEqualizer DuncansComp)
 set_source_files_properties(resources/equalizer.rc PROPERTIES OBJECT_DEPENDS ${OUT_DIR}/DuncansComp.dll)
 
+# C++/WinRT (Texterkennung, PDF-Seiten rendern) braucht C++20: in C++17 zieht es <experimental/coroutine> herein,
+# das neue MSVC-Versionen mit Fehler STL1011 ablehnen.
+set_target_properties(DuncansPdfReader OggysDocsFiles DuncansQuickConvert PROPERTIES CXX_STANDARD 20)
+
 # Kompressor fuer den Nachtmodus: VST2-Plugin fuer Equalizer APO (eigene Umsetzung, ohne fremdes SDK)
 add_library(DuncansComp SHARED equalizer/plugin/DuncansComp.cpp)
 set_target_properties(DuncansComp PROPERTIES PREFIX "")
