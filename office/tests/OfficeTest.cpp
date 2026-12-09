@@ -183,7 +183,7 @@ static void DocxTests()
 
 void ChartTests()
 {
-    sheet::Sheet s;
+    static sheet::Sheet s;
     // Kopfzeile + Beschriftungsspalte + zwei Reihen
     s.Set(0, 0, L"Monat"); s.Set(0, 1, L"Umsatz"); s.Set(0, 2, L"Kosten");
     s.Set(1, 0, L"Jan"); s.Set(1, 1, L"10"); s.Set(1, 2, L"4");
@@ -230,7 +230,7 @@ void XlsxTests()
     const std::string rels = xml + "<Relationships><Relationship Id=\"rId7\" Type=\"t\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rId8\" Type=\"t\" Target=\"worksheets/sheet2.xml\"/></Relationships>";
     const std::string file = zip::Write({ { "xl/workbook.xml", wb }, { "xl/_rels/workbook.xml.rels", rels }, { "xl/worksheets/sheet1.xml", sheet1 },
                                           { "xl/worksheets/sheet2.xml", xml + "<worksheet xmlns=\"x\"/>" }, { "xl/sharedStrings.xml", sst }, { "xl/styles.xml", styles } });
-    Sheet s;
+    static Sheet s;
     const xlsx::ReadResult rr = xlsx::Read(file, s);
     CHECK(rr.ok);
     CHECK(rr.extraSheets == 1);
@@ -262,13 +262,13 @@ void XlsxTests()
     CHECK(xlsx::detail::SerialToText(0.75, true, false) == L"18:00");
 
     // Kaputte Dateien
-    Sheet bad;
+    static Sheet bad;
     CHECK(!xlsx::Read("kein ZIP", bad).ok);
     CHECK(!xlsx::Read(zip::Write({ { "a.txt", "x" } }), bad).ok);
     CHECK(!xlsx::Read(zip::Write({ { "xl/workbook.xml", wb } }), bad).ok);          // Blatt fehlt
 
     // Schreiben und wieder lesen
-    Sheet w;
+    static Sheet w;
     w.Set(0, 0, L"Text mit \"Anf\xFChrung\" & <Tag>");
     w.Set(0, 1, L"12,5");
     w.Set(0, 2, L"-3");
@@ -298,7 +298,7 @@ void XlsxTests()
     CHECK(sheetXml.find("t=\"e\"><f>1/0</f><v>#DIV/0!</v>") != std::string::npos);
     CHECK(sheetXml.find("Text mit &quot;Anf\xC3\xBC" "hrung&quot; &amp; &lt;Tag&gt;") != std::string::npos);
     CHECK(stylesXml.find("rgb=\"FFFFC800\"") != std::string::npos && stylesXml.find("numFmtId=\"10\"") != std::string::npos);
-    Sheet back;
+    static Sheet back;
     const xlsx::ReadResult br = xlsx::Read(out, back);
     CHECK(br.ok && br.replacedFormulas == 0 && br.droppedCells == 0 && br.extraSheets == 0);
     for (int r = 0; r < 5; ++r)
@@ -308,7 +308,7 @@ void XlsxTests()
         }
     CHECK(back.raw[0][0] == w.raw[0][0] && back.raw[0][1] == L"12.5");
     CHECK(back.raw[1][0] == L"=SUM(B1;C1)" || back.raw[1][0] == L"=SUM(B1:C1)");
-    Sheet empty;
+    static Sheet empty;
     CHECK(xlsx::Read(xlsx::Write(empty), back).ok && back.raw[0][0].empty());
 }
 
@@ -345,7 +345,7 @@ int main()
     CHECK(FormatNumber(1.0 / 3.0) == L"0,3333333333");
 
     // Grundrechenarten, Punkt vor Strich, Klammern, Potenz, Vorzeichen
-    Sheet s;
+    static Sheet s;
     CHECK(Show(s, L"A1", L"=1+2*3") == L"7");
     CHECK(Show(s, L"A1", L"=(1+2)*3") == L"9");
     CHECK(Show(s, L"A1", L"=10/4") == L"2,5");
@@ -434,11 +434,11 @@ int main()
     s.Set(3, 0, L"Zeile1\nZeile2");
     CHECK(ToCsv(s) == L"Name;Betrag\r\n\"Miete; Strom\";12,5\r\n\"Sagt \"\"Hi\"\"\";\"=SUMME(B2:B2;1)\"\r\n\"Zeile1\nZeile2\";\r\n"
           || ToCsv(s) == L"Name;Betrag\r\n\"Miete; Strom\";12,5\r\n\"Sagt \"\"Hi\"\"\";=SUMME(B2:B2;1)\r\n\"Zeile1\nZeile2\";\r\n");
-    Sheet empty;
+    static Sheet empty;
     CHECK(ToCsv(empty).empty());
 
     // CSV: Rundreise inklusive Formeln, Anfuehrungszeichen und Zeilenumbruch
-    Sheet back;
+    static Sheet back;
     CHECK(FromCsv(back, ToCsv(s)) == 0);
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 2; ++j) CHECK(back.raw[i][j] == s.raw[i][j]);
