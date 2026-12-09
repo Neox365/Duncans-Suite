@@ -14,6 +14,10 @@
 #include "../src/SuiteSafety.h"
 #include "../common/DarkMenus.h"
 
+#ifndef APP_VERSION
+#define APP_VERSION L"0.1.0"
+#endif
+
 namespace {
 
 constexpr COLORREF kBase = RGB(22, 23, 26), kSide = RGB(29, 31, 35), kCard = RGB(34, 36, 41), kEdge = RGB(51, 54, 61), kSel = RGB(43, 46, 52),

@@ -52,7 +52,7 @@
 #endif
 
 #ifndef SUITE_VERSION
-#define SUITE_VERSION L"1.1.50"
+#define SUITE_VERSION L"1.1.51"
 #endif
 
 namespace
@@ -894,7 +894,7 @@ namespace
     // aktuelle Fassung aus dem Release "modules". Der Text wird nur angezeigt, nie ausgefuehrt; changelog::Parse begrenzt ihn.
     constexpr const wchar_t* kChangelogUrl = L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/changelog.txt";
     constexpr int kChangelogResource = 101;
-    constexpr int kToolCount = 11;   // Karten: Tidy, Driver Updater, PDF Reader, Privacy Shield, Photo Commander, Oggys Docs-Files, Duncan's Vault, Duncan's Office, Duncan's QuickConvert, Duncan's Boost, Duncan's Equalizer
+    constexpr int kToolCount = 12;   // Karten: Tidy, Driver Updater, PDF Reader, Privacy Shield, Photo Commander, Oggys Docs-Files, Duncan's Vault, Duncan's Office, Duncan's QuickConvert, Duncan's Boost, Duncan's Equalizer, Duncan's Control
     // Kennung einer Karte fuer Hover/Klick (0 und 1 historisch direkt, 5/17/22 aus alten Versionen, ab Karte 5 einheitlich 40 + Index;
     // die Ids 24..36 sind die Info-Reiter, kInfoCloseId der Schliessen-Knopf des Info-Dialogs)
     inline int CardHid(int index) { return index < 2 ? index : (index == 2 ? 5 : (index == 3 ? 17 : (index == 4 ? 22 : 40 + index))); }
@@ -1033,7 +1033,7 @@ namespace
 }
 
 // Stichwoerter fuer die Suche (Reihenfolge wie die Karten): was man tippen wuerde, wenn man das Programm nicht beim Namen kennt
-const wchar_t* const kToolKeywords[11] = {
+const wchar_t* const kToolKeywords[12] = {
     L"aufraeumen reinigen sauber temp cache downloads speicher platz papierkorb bereinigen",
     L"treiber update grafikkarte nvidia amd geraete sicherung",
     L"pdf lesen drucken zusammenfuegen stempel schwaerzen dokument seiten",
@@ -1045,6 +1045,7 @@ const wchar_t* const kToolKeywords[11] = {
     L"konvertieren umwandeln bild audio video mp3 mp4 png jpg groesse",
     L"spiel spiele zocken gaming fps overlay clip aufnahme screenshot fadenkreuz ping",
     L"klang ton sound bass raumklang kopfhoerer mikrofon lautstaerke",
+L"zocken gaming boost datenschutz privatsphaere tracking uebersicht auslastung temperatur",
 };
 
 struct Tool
@@ -1161,6 +1162,11 @@ private:
           L"Klang für den ganzen PC: Regler, Profile pro Programm, Raumkorrektur, Mikrofon.",
           CategoryIcon::Equalizer, RGB(125, 211, 252), {}, {}, {},
           nullptr, L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/DuncansEqualizer.exe",
+          L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/modules.txt" },
+        { L"DuncansControl.exe", L"Duncan's Control",
+          L"Zocken und Privatsphäre in einem Fenster: Zock-Modus, Live-Werte und Datenschutz.",
+          CategoryIcon::Boost, RGB(76, 194, 255), {}, {}, {},
+          nullptr, L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/DuncansControl.exe",
           L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/modules.txt" },
     };
 
@@ -1964,7 +1970,7 @@ void SuiteWindow::DrawInfo(HDC dc, int w, int h)
 {
     FillAlphaRect(dc, RECT{ 0, 0, w, h }, RGB(0, 0, 0), 150);
 
-    static const wchar_t* const kNames[kInfoTabs] = { L"Tidy", L"Driver Updater", L"PDF Reader", L"Privacy Shield", L"Photo", L"Docs-Files", L"Vault", L"Office", L"QuickConvert", L"Boost", L"Equalizer", L"Suite" };
+    static const wchar_t* const kNames[kInfoTabs] = { L"Tidy", L"Driver Updater", L"PDF Reader", L"Privacy Shield", L"Photo", L"Docs-Files", L"Vault", L"Office", L"QuickConvert", L"Boost", L"Equalizer", L"Control", L"Suite" };
     const int pad = S(22), btnH = S(38);
     const int boxW = std::min(S(940), w - S(40)), boxH = std::min(S(700), h - S(50));
     RECT box{ (w - boxW) / 2, (h - boxH) / 2, (w - boxW) / 2 + boxW, (h - boxH) / 2 + boxH };

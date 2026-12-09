@@ -1,7 +1,7 @@
 # Setzt die Version eines Programms an ALLEN Stellen (CMake, .rc numerisch + Text, main.cpp, installer.iss) und prueft danach mit CheckVersions.ps1.
 # Aufruf:  .\tools\Versions.ps1 -Module Office -Set 0.3.3   (changelog.txt weiter von Hand ergaenzen)
 # Module: DriverUpdater, Suite, Pdf, Photo, Docs, Vault, Office, QuickConvert, Privacy, Boost, Equalizer
-param([Parameter(Mandatory)][ValidateSet('DriverUpdater', 'Suite', 'Pdf', 'Photo', 'Docs', 'Vault', 'Office', 'QuickConvert', 'Privacy', 'Boost', 'Equalizer')][string]$Module, [Parameter(Mandatory)][string]$Set)
+param([Parameter(Mandatory)][ValidateSet('DriverUpdater', 'Suite', 'Pdf', 'Photo', 'Docs', 'Vault', 'Office', 'QuickConvert', 'Privacy', 'Boost', 'Equalizer', 'Control')][string]$Module, [Parameter(Mandatory)][string]$Set)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $enc = [Text.Encoding]::GetEncoding('iso-8859-1')   # byteweise erhalten, egal ob UTF-8 oder ANSI
@@ -18,6 +18,7 @@ $map = [ordered]@{
     QuickConvert  = @{ rc = 'quickconvert.rc'; refs = @(,@('CMakeLists.txt', 'set\(QUICKCONVERT_VER "([\d.]+)"\)')) }
     Equalizer     = @{ rc = 'equalizer.rc';  refs = @(,@('CMakeLists.txt', 'set\(EQUALIZER_VER "([\d.]+)"\)')) }
     Boost         = @{ rc = 'boost.rc';      refs = @(,@('CMakeLists.txt', 'set\(BOOST_VER "([\d.]+)"\)')) }
+    Control       = @{ rc = 'control.rc';      refs = @(,@('CMakeLists.txt', 'set\(CONTROL_VER "([\d.]+)"\)')) }
     Privacy       = @{ rc = 'privacy.rc';    refs = @(@('privacy\main.cpp', '#define APP_VERSION L"([\d.]+)"'), @('CMakeLists.txt', 'APP_VERSION=L\\"([\d.]+)\\"\)\s*$')) }
 }
 
