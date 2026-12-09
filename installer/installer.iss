@@ -3,7 +3,7 @@
 ; Komplett-Installer (alle Programme enthalten):                                    ISCC.exe /DFull=1 installer\installer.iss
 
 #define MyAppName      "Duncan's Driver Updater"
-#define MyAppVersion   "1.1.49"
+#define MyAppVersion   "1.1.50"
 #define MyAppPublisher "Duncan"
 #define MyAppExeName   "DuncansDriverUpdater.exe"
 ; Duncan's Suite: zentraler Launcher (Haupt-Startverknuepfung fuer Desktop und Startmenue)
@@ -68,8 +68,6 @@ Source: "..\release\DuncansOffice.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\release\DuncansQuickConvert.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Duncan's Boost (Zock-Modus)
 Source: "..\release\DuncansBoost.exe"; DestDir: "{app}"; Flags: ignoreversion
-; Duncan's Clip (Zwischenablage-Verlauf und Prompts)
-Source: "..\release\DuncansClip.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Duncan's Equalizer (Klang-Regler, bedient Equalizer APO)
 Source: "..\release\DuncansEqualizer.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Duncan's Privacy Shield (Administratorrechte, Registry-Einstellungen mit Sicherung)
@@ -89,7 +87,6 @@ Name: "{group}\Duncan's Vault"; Filename: "{app}\DuncansVault.exe"
 Name: "{group}\Duncan's Office"; Filename: "{app}\DuncansOffice.exe"
 Name: "{group}\Duncan's QuickConvert"; Filename: "{app}\DuncansQuickConvert.exe"
 Name: "{group}\Duncan's Boost"; Filename: "{app}\DuncansBoost.exe"
-Name: "{group}\Duncan's Clip"; Filename: "{app}\DuncansClip.exe"
 Name: "{group}\Duncan's Equalizer"; Filename: "{app}\DuncansEqualizer.exe"
 Name: "{group}\Duncan's Privacy Shield"; Filename: "{app}\DuncansPrivacy.exe"
 #endif
@@ -108,7 +105,6 @@ Type: files; Name: "{localappdata}\DuncansVault\DuncansVault.exe*"
 Type: files; Name: "{localappdata}\DuncansOffice\DuncansOffice.exe*"
 Type: files; Name: "{localappdata}\DuncansQuickConvert\DuncansQuickConvert.exe*"
 Type: files; Name: "{localappdata}\DuncansBoost\DuncansBoost.exe*"
-Type: files; Name: "{localappdata}\DuncansClip\DuncansClip.exe*"
 Type: files; Name: "{localappdata}\DuncansEqualizer\DuncansEqualizer.exe*"
 Type: dirifempty; Name: "{localappdata}\DuncansDriverUpdater"
 Type: dirifempty; Name: "{localappdata}\DuncansPdf"

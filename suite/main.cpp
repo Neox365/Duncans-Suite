@@ -52,7 +52,7 @@
 #endif
 
 #ifndef SUITE_VERSION
-#define SUITE_VERSION L"1.1.49"
+#define SUITE_VERSION L"1.1.50"
 #endif
 
 namespace
@@ -116,7 +116,6 @@ namespace
         bool autoCheck = true;        // Update-Pruefung beim Start
         bool autostart = false;       // Suite mit Windows starten
         bool autostartEq = false;     // Equalizer mit Windows im Hintergrund starten (Registry ist die Wahrheit, wie im Programm selbst)
-        bool autostartClip = false;   // Scratchpad ebenso
         bool trayOnClose = false;     // X = in den Infobereich minimieren statt beenden
         bool trayOnLaunch = false;    // nach dem Start eines Programms in den Infobereich minimieren
         bool ctxPdf = false;          // Explorer-Kontextmenue "Mit Duncan's PDF oeffnen" (Registry ist die Wahrheit)
@@ -895,7 +894,7 @@ namespace
     // aktuelle Fassung aus dem Release "modules". Der Text wird nur angezeigt, nie ausgefuehrt; changelog::Parse begrenzt ihn.
     constexpr const wchar_t* kChangelogUrl = L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/changelog.txt";
     constexpr int kChangelogResource = 101;
-    constexpr int kToolCount = 12;   // Karten: Tidy, Driver Updater, PDF Reader, Privacy Shield, Photo Commander, Oggys Docs-Files, Duncan's Vault, Duncan's Office, Duncan's QuickConvert, Duncan's Boost, Duncan's Clip, Duncan's Equalizer
+    constexpr int kToolCount = 11;   // Karten: Tidy, Driver Updater, PDF Reader, Privacy Shield, Photo Commander, Oggys Docs-Files, Duncan's Vault, Duncan's Office, Duncan's QuickConvert, Duncan's Boost, Duncan's Equalizer
     // Kennung einer Karte fuer Hover/Klick (0 und 1 historisch direkt, 5/17/22 aus alten Versionen, ab Karte 5 einheitlich 40 + Index;
     // die Ids 24..36 sind die Info-Reiter, kInfoCloseId der Schliessen-Knopf des Info-Dialogs)
     inline int CardHid(int index) { return index < 2 ? index : (index == 2 ? 5 : (index == 3 ? 17 : (index == 4 ? 22 : 40 + index))); }
@@ -1034,7 +1033,7 @@ namespace
 }
 
 // Stichwoerter fuer die Suche (Reihenfolge wie die Karten): was man tippen wuerde, wenn man das Programm nicht beim Namen kennt
-const wchar_t* const kToolKeywords[12] = {
+const wchar_t* const kToolKeywords[11] = {
     L"aufraeumen reinigen sauber temp cache downloads speicher platz papierkorb bereinigen",
     L"treiber update grafikkarte nvidia amd geraete sicherung",
     L"pdf lesen drucken zusammenfuegen stempel schwaerzen dokument seiten",
@@ -1045,7 +1044,6 @@ const wchar_t* const kToolKeywords[12] = {
     L"word excel text tabelle formel schreiben sheets writer",
     L"konvertieren umwandeln bild audio video mp3 mp4 png jpg groesse",
     L"spiel spiele zocken gaming fps overlay clip aufnahme screenshot fadenkreuz ping",
-    L"zwischenablage verlauf textbausteine notiz zettel kopieren clipboard",
     L"klang ton sound bass raumklang kopfhoerer mikrofon lautstaerke",
 };
 
@@ -1159,11 +1157,6 @@ private:
           CategoryIcon::Boost, RGB(250, 112, 76), {}, {}, {},
           nullptr, L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/DuncansBoost.exe",
           L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/modules.txt" },
-        { L"DuncansClip.exe", L"Duncan's Scratchpad",
-          L"Verlauf der Zwischenablage, Textbausteine und ein Notizzettel, ein Kürzel genügt.",
-          CategoryIcon::Clip, RGB(190, 242, 100), {}, {}, {},
-          nullptr, L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/DuncansClip.exe",
-          L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/modules.txt" },
         { L"DuncansEqualizer.exe", L"Duncan's Equalizer",
           L"Klang für den ganzen PC: Regler, Profile pro Programm, Raumkorrektur, Mikrofon.",
           CategoryIcon::Equalizer, RGB(125, 211, 252), {}, {}, {},
@@ -1215,7 +1208,7 @@ private:
     Settings m_draft;             // Entwurf im offenen Dialog
     bool m_settingsOpen = false;
     HFONT m_fontSym = nullptr;
-    RECT m_gearRect{}, m_chkAuto{}, m_chkStart{}, m_chkTrayClose{}, m_chkTrayLaunch{}, m_chkCtxPdf{}, m_chkCtxTidy{}, m_chkRestore{}, m_chkEq{}, m_chkClip{}, m_btnPick{}, m_btnReset{}, m_btnSave{}, m_btnCancel{};
+    RECT m_gearRect{}, m_chkAuto{}, m_chkStart{}, m_chkTrayClose{}, m_chkTrayLaunch{}, m_chkCtxPdf{}, m_chkCtxTidy{}, m_chkRestore{}, m_chkEq{}, m_btnPick{}, m_btnReset{}, m_btnSave{}, m_btnCancel{};
     RECT m_btnBackup{}, m_btnLog{}, m_btnCheck{};   // Ids: 18 Wiederherstellungspunkt-Haken, 19 Backup-Ordner, 20 Logdatei, 21 Update-Suche
     bool m_manualCheck = false;                      // Update-Suche per Knopf: Ergebnis als Hinweis melden
 
@@ -1386,7 +1379,7 @@ void SuiteWindow::Layout()
 
     const int top = m_banner.bottom + S(22), bottom = m_footer.top - S(16), gap = S(20);
     const int width = rc.right - 2 * m;
-    // 4 x 3 Raster (bis 12 Karten): Tidy | Driver Updater | PDF Reader | Privacy Shield / Photo Commander | Oggys Docs-Files | Duncan's Vault | Duncan's Office / Duncan's QuickConvert | Duncan's Boost | Duncan's Clip | Duncan's Equalizer
+    // 4 x 3 Raster (bis 12 Karten): Tidy | Driver Updater | PDF Reader | Privacy Shield / Photo Commander | Oggys Docs-Files | Duncan's Vault | Duncan's Office / Duncan's QuickConvert | Duncan's Boost | Duncan's Equalizer
     constexpr int kCols = 4, kRows = (kToolCount + kCols - 1) / kCols;
     const int h = (bottom - top - (kRows - 1) * gap) / kRows;
     const int w = (width - (kCols - 1) * gap) / kCols;
@@ -1778,7 +1771,6 @@ void SuiteWindow::DrawSettings(HDC dc, int w, int h)
     row(m_chkAuto, m_draft.autoCheck, 7, L"Beim Start nach Updates suchen", L"Prüft beim Öffnen, ob eine neue Suite-Version vorliegt.");
     row(m_chkTrayLaunch, m_draft.trayOnLaunch, 14, L"Nach dem Start eines Programms minimieren", L"Die Suite zieht sich nach dem Starten in den Infobereich zurück.");
     row(m_chkEq, m_draft.autostartEq, 70, L"Equalizer mit Windows starten", L"Läuft im Hintergrund (Infobereich), Profile wechseln dann von selbst.");
-    row(m_chkClip, m_draft.autostartClip, 71, L"Scratchpad mit Windows starten", L"Verlauf und Textbausteine sind sofort da, im Hintergrund.");
     row(m_chkCtxPdf, m_draft.ctxPdf, 15, L"Explorer-Kontextmenü für PDFs", L"Rechtsklick auf eine PDF: „Mit Duncan's PDF öffnen“.");
     row(m_chkCtxTidy, m_draft.ctxTidy, 16, L"Explorer-Kontextmenü für Tidy-Analyse", L"Rechtsklick auf Ordner/Laufwerk: „Mit Duncan's Tidy analysieren“.");
 
@@ -1831,7 +1823,6 @@ void SuiteWindow::OpenSettings()
     m_draft = m_settings;
     m_draft.autostart = IsAutostartEnabled();
     m_draft.autostartEq = RunValueOn(L"DuncansEqualizer");
-    m_draft.autostartClip = RunValueOn(L"DuncansClip");
     m_settingsOpen = true;
     m_hover = m_press = -1;
     InvalidateRect(m_hwnd, nullptr, FALSE);
@@ -1850,10 +1841,9 @@ void SuiteWindow::CloseSettings(bool save)
             m_draft.autostart = IsAutostartEnabled();
         }
         {
-            // Autostart von Equalizer und Scratchpad: nur anfassen, wenn sich etwas geaendert hat; nur mit gefundenem Programm
+            // Autostart des Equalizers: nur anfassen, wenn sich etwas geaendert hat; nur mit gefundenem Programm
             const struct { const wchar_t* exe; const wchar_t* value; const wchar_t* name; bool* draft; } progs[] = {
-                { L"DuncansEqualizer.exe", L"DuncansEqualizer", L"Equalizer", &m_draft.autostartEq },
-                { L"DuncansClip.exe", L"DuncansClip", L"Scratchpad", &m_draft.autostartClip } };
+                { L"DuncansEqualizer.exe", L"DuncansEqualizer", L"Equalizer", &m_draft.autostartEq } };
             for (const auto& pr : progs)
             {
                 if (*pr.draft == RunValueOn(pr.value)) continue;
@@ -1974,7 +1964,7 @@ void SuiteWindow::DrawInfo(HDC dc, int w, int h)
 {
     FillAlphaRect(dc, RECT{ 0, 0, w, h }, RGB(0, 0, 0), 150);
 
-    static const wchar_t* const kNames[kInfoTabs] = { L"Tidy", L"Driver Updater", L"PDF Reader", L"Privacy Shield", L"Photo", L"Docs-Files", L"Vault", L"Office", L"QuickConvert", L"Boost", L"Scratchpad", L"Equalizer", L"Suite" };
+    static const wchar_t* const kNames[kInfoTabs] = { L"Tidy", L"Driver Updater", L"PDF Reader", L"Privacy Shield", L"Photo", L"Docs-Files", L"Vault", L"Office", L"QuickConvert", L"Boost", L"Equalizer", L"Suite" };
     const int pad = S(22), btnH = S(38);
     const int boxW = std::min(S(940), w - S(40)), boxH = std::min(S(700), h - S(50));
     RECT box{ (w - boxW) / 2, (h - boxH) / 2, (w - boxW) / 2 + boxW, (h - boxH) / 2 + boxH };
@@ -2733,7 +2723,7 @@ void SuiteWindow::OnMouseMove(int x, int y)
         hover = PtInRect(&m_modalOk, pt) ? 3 : -1;
     else if (m_settingsOpen)
     {
-        const struct { const RECT* r; int id; } hits[] = { { &m_chkAuto, 7 }, { &m_chkStart, 8 }, { &m_chkTrayClose, 13 }, { &m_chkTrayLaunch, 14 }, { &m_chkCtxPdf, 15 }, { &m_chkCtxTidy, 16 }, { &m_chkRestore, 18 }, { &m_chkEq, 70 }, { &m_chkClip, 71 }, { &m_btnBackup, 19 }, { &m_btnLog, 20 }, { &m_btnCheck, 21 }, { &m_btnPick, 9 },
+        const struct { const RECT* r; int id; } hits[] = { { &m_chkAuto, 7 }, { &m_chkStart, 8 }, { &m_chkTrayClose, 13 }, { &m_chkTrayLaunch, 14 }, { &m_chkCtxPdf, 15 }, { &m_chkCtxTidy, 16 }, { &m_chkRestore, 18 }, { &m_chkEq, 70 }, { &m_btnBackup, 19 }, { &m_btnLog, 20 }, { &m_btnCheck, 21 }, { &m_btnPick, 9 },
                                                           { &m_btnReset, 10 }, { &m_btnSave, 11 }, { &m_btnCancel, 12 } };
         for (const auto& hit : hits)
             if (PtInRect(hit.r, pt))
@@ -2827,8 +2817,6 @@ void SuiteWindow::OnClick(int, int)
         m_draft.autoRestorePoint = !m_draft.autoRestorePoint;
     else if (pressed == 70)
         m_draft.autostartEq = !m_draft.autostartEq;
-    else if (pressed == 71)
-        m_draft.autostartClip = !m_draft.autostartClip;
     else if (pressed == 19)          // Backup-Ordner im Explorer oeffnen (wird bei Bedarf angelegt)
     {
         const std::wstring dir = suite_safety::BackupsDir();

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(DuncansDriverUpdater VERSION 1.4.2 LANGUAGES CXX RC)
 # Programmversionen unabhaengig voneinander (project VERSION oben = Driver Updater)
-set(SUITE_VER "1.1.49")
+set(SUITE_VER "1.1.50")
 set(PDF_VER "1.9.1")
 set(PHOTO_VER "0.8.0")
 set(DOCS_VER "0.18.0")
@@ -9,7 +9,6 @@ set(VAULT_VER "0.7.1")
 set(OFFICE_VER "0.9.1")
 set(QUICKCONVERT_VER "0.5.0")
 set(BOOST_VER "0.14.0")
-set(CLIP_VER "0.7.2")
 set(EQUALIZER_VER "0.30.0")
 
 set(CMAKE_CXX_STANDARD 17)
@@ -262,25 +261,6 @@ else()
     target_link_options(DuncansBoost PRIVATE -municode -mwindows -static -s -Wl,--gc-sections)
 endif()
 target_link_libraries(DuncansBoost PRIVATE user32 gdi32 shell32 ole32 dwmapi gdiplus advapi32 powrprof psapi pdh d3d11 dxgi mfplat mfreadwrite mfuuid mmdevapi iphlpapi ws2_32)
-
-# ---- Duncan's Clip: Zwischenablage-Verlauf und Prompts (Win32 + GDI, keine Administratorrechte; Logik in clip/ClipLogic) ----
-add_executable(DuncansClip WIN32
-    clip/main.cpp
-    clip/ClipLogic.cpp
-    src/Icons.cpp
-    resources/clip.rc
-)
-target_compile_definitions(DuncansClip PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00
-                           APP_VERSION=L\"${CLIP_VER}\")
-if(MSVC)
-    target_compile_options(DuncansClip PRIVATE /utf-8 /W4 /permissive-)
-    set_property(TARGET DuncansClip PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-    target_link_options(DuncansClip PRIVATE /MANIFEST:NO)
-else()
-    target_compile_options(DuncansClip PRIVATE -Wall -Wextra -Os -ffunction-sections -fdata-sections)
-    target_link_options(DuncansClip PRIVATE -municode -mwindows -static -s -Wl,--gc-sections)
-endif()
-target_link_libraries(DuncansClip PRIVATE user32 gdi32 shell32 ole32 dwmapi gdiplus advapi32 crypt32 comdlg32 uxtheme)
 
 # ---- Duncan's Equalizer: Klang-Regler fuer den ganzen PC, bedient Equalizer APO (Win32 + GDI, keine Administratorrechte; Logik in equalizer/EqLogic) ----
 add_executable(DuncansEqualizer WIN32
