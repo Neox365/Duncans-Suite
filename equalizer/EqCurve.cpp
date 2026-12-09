@@ -183,12 +183,17 @@ std::vector<double> ResponseDbFromConfig(const std::string& config, const std::v
     std::vector<Biquad> filters;
     std::vector<std::vector<GraphicPoint>> graphics;   // jede GraphicEQ-Zeile fuer sich (Equalizer APO schaltet sie hintereinander)
     double preamp = 0;
+    bool rightOnly = false;
     std::istringstream in(config);
     std::string line;
     while (std::getline(in, line)) {
         while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
             line.pop_back();
-        if (line.compare(0, 7, "Preamp:") == 0) {
+        if (line.compare(0, 8, "Channel:") == 0) {
+            rightOnly = line == "Channel: R";
+        } else if (rightOnly) {
+            continue;
+        } else if (line.compare(0, 7, "Preamp:") == 0) {
             double v = 0;
             const std::vector<std::string> t = Tokens(line);
             if (t.size() >= 2 && ToNumber(t[1], v)) preamp += v;
@@ -226,6 +231,27 @@ std::vector<double> ResponseDb(const Settings& s, const std::vector<double>& fre
     on.delay = 0;        // Verzoegerung und Mikrofon-Abschnitt gehoeren nicht zur Kurve der Wiedergabe
     on.micMode = 0;
     return ResponseDbFromConfig(BuildConfig(on), freqs, includePreamp);
+}
+
+Settings MatchedBypass(const Settings& s)
+{
+    // Mittlerer Pegel bei gleich viel Energie je Oktave (wie Musik), tiefste Toene und Hoehen wie das Ohr gewichtet (grob nach ITU BS.1770)
+    const std::vector<double> f = LogFreqs(96, 30, 16000);
+    const std::vector<double> db = ResponseDb(s, f, true);
+    double with = 0, without = 0;
+    for (size_t i = 0; i < f.size(); ++i) {
+        const double hp = (f[i] * f[i]) / (f[i] * f[i] + 60.0 * 60.0);
+        const double shelf = 1.0 + 1.5 * (f[i] * f[i]) / (f[i] * f[i] + 2000.0 * 2000.0);
+        with += hp * shelf * std::pow(10.0, db[i] / 10.0);
+        without += hp * shelf;
+    }
+    const double gain = std::clamp(10.0 * std::log10(with / without), -30.0, 12.0);
+    Settings b;
+    b.enabled = true;
+    char line[48];
+    std::snprintf(line, sizeof line, "Preamp: %.1f dB", gain);
+    b.extra.push_back(line);
+    return b;
 }
 
 }  // namespace eq

@@ -36,6 +36,41 @@ static int Count(const std::string& s, const std::string& sub)
 int main()
 {
     using namespace eq;
+    // Schritte-Modus und Lautstaerke-Angleich
+    {
+        Settings f; f.enabled = true; f.steps = true;
+        const std::string c = BuildConfig(f);
+        CHECK(Count(c, "Filter: ON LSC Fc 120 Hz Gain -8 dB") == 1 && Count(c, "Fc 4500 Hz Gain 5 dB") == 1 && PreampDb(f) == -5);
+        const std::vector<double> db = ResponseDb(f, std::vector<double>{ 50.0, 4500.0 });
+        CHECK(db[1] - db[0] > 10.0);
+        std::vector<Profile> list(1); list[0].name = L"S"; list[0].s = f;
+        Profile back; CHECK(ProfileFromText(ProfileToText(list[0]), back) && back.s.steps);
+        double v = 0;
+        Settings flat; flat.enabled = true;
+        CHECK(std::sscanf(MatchedBypass(flat).extra.at(0).c_str(), "Preamp: %lf", &v) == 1 && std::fabs(v) < 0.1);
+        flat.preamp = -6;
+        CHECK(std::sscanf(MatchedBypass(flat).extra.at(0).c_str(), "Preamp: %lf", &v) == 1 && std::fabs(v + 6.0) < 0.2);
+        CHECK(Count(BuildConfig(MatchedBypass(flat)), "Preamp: -6.0 dB") == 1);
+    }
+    // Hoertest
+    {
+        double thr[2][::hear::kFreqCount];
+        for (int e = 0; e < 2; ++e)
+            for (int i = 0; i < ::hear::kFreqCount; ++i) thr[e][i] = ::hear::kNormal[i] - 60.0;
+        Settings h; h.enabled = true;
+        ::hear::Gains(thr, h.hear);
+        CHECK(!HasHearing(h));                                   // normales Gehoer: keine Kurve, egal wie laut Windows steht
+        thr[1][4] += 15.0; thr[0][0] += 60.0; thr[0][1] -= 30.0;
+        ::hear::Gains(thr, h.hear);
+        CHECK(h.hear[1][4] == 6 && h.hear[0][0] == ::hear::kMaxGain && h.hear[0][1] == ::hear::kMinGain);
+        CHECK(PreampDb(h) == -::hear::kMaxGain);
+        const std::string c = BuildConfig(h);
+        CHECK(Count(c, "Channel: L\r\n") == 1 && Count(c, "Channel: R\r\nFilter: ON PK Fc 4000 Hz Gain 6 dB Q 1.4") == 1 && Count(c, "Channel: all") == 1);
+        CHECK(!HasHearing(BypassSettings(h)));
+        std::vector<Profile> list(1); list[0].name = L"H"; list[0].s = h;
+        Profile back; CHECK(ProfileFromText(ProfileToText(list[0]), back));
+        CHECK(std::memcmp(back.s.hear, h.hear, sizeof h.hear) == 0);
+    }
     // Voreinstellungen
     CHECK(PresetCount() == 6);
     for (int i = 0; i < PresetCount(); ++i)
