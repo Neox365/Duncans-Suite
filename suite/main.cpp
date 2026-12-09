@@ -894,7 +894,7 @@ namespace
     // aktuelle Fassung aus dem Release "modules". Der Text wird nur angezeigt, nie ausgefuehrt; changelog::Parse begrenzt ihn.
     constexpr const wchar_t* kChangelogUrl = L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/changelog.txt";
     constexpr int kChangelogResource = 101;
-    constexpr int kToolCount = 12;   // Karten: Tidy, Driver Updater, PDF Reader, Privacy Shield, Photo Commander, Oggys Docs-Files, Duncan's Vault, Duncan's Office, Duncan's QuickConvert, Duncan's Boost, Duncan's Equalizer, Duncan's Control
+    constexpr int kToolCount = 10;   // Karten: Tidy, Driver Updater, PDF Reader, Photo Commander, Oggys Docs-Files, Duncan's Vault, Duncan's Office, Duncan's QuickConvert, Duncan's Equalizer, Duncan's Control
     // Kennung einer Karte fuer Hover/Klick (0 und 1 historisch direkt, 5/17/22 aus alten Versionen, ab Karte 5 einheitlich 40 + Index;
     // die Ids 24..36 sind die Info-Reiter, kInfoCloseId der Schliessen-Knopf des Info-Dialogs)
     inline int CardHid(int index) { return index < 2 ? index : (index == 2 ? 5 : (index == 3 ? 17 : (index == 4 ? 22 : 40 + index))); }
@@ -1033,19 +1033,17 @@ namespace
 }
 
 // Stichwoerter fuer die Suche (Reihenfolge wie die Karten): was man tippen wuerde, wenn man das Programm nicht beim Namen kennt
-const wchar_t* const kToolKeywords[12] = {
+const wchar_t* const kToolKeywords[10] = {
     L"aufraeumen reinigen sauber temp cache downloads speicher platz papierkorb bereinigen",
     L"treiber update grafikkarte nvidia amd geraete sicherung",
     L"pdf lesen drucken zusammenfuegen stempel schwaerzen dokument seiten",
-    L"datenschutz tracking telemetrie werbung verbindungen netzwerk privatsphaere",
     L"fotos bilder exif standort sortieren zeitleiste karte",
     L"rechnung rechnungen belege quittung steuer buchhaltung ablegen",
     L"tresor passwort passwoerter lizenz notiz verschluesselt geheim",
     L"word excel text tabelle formel schreiben sheets writer",
     L"konvertieren umwandeln bild audio video mp3 mp4 png jpg groesse",
-    L"spiel spiele zocken gaming fps overlay clip aufnahme screenshot fadenkreuz ping",
     L"klang ton sound bass raumklang kopfhoerer mikrofon lautstaerke",
-L"zocken gaming boost datenschutz privatsphaere tracking uebersicht auslastung temperatur",
+L"zocken gaming boost datenschutz privatsphaere tracking uebersicht auslastung temperatur spiel spiele fps overlay clip screenshot fadenkreuz ping telemetrie werbung verbindungen netzwerk",
 };
 
 struct Tool
@@ -1123,11 +1121,6 @@ private:
           nullptr, L"https://github.com/Neox365/Duncans-PDF-Reader/releases/latest/download/DuncansPdf.exe",
           L"https://github.com/Neox365/Duncans-PDF-Reader/releases/latest/download/version.txt", {},
           L"https://github.com/Neox365/Duncans-PDF-Reader/releases/latest/download/pdfium.dll", L"pdfium.dll" },
-        { L"DuncansPrivacy.exe", L"Duncan's Privacy Shield",
-          L"Weniger Tracking in Windows: Telemetrie und Werbung per Klick abschalten, jederzeit rückgängig.",
-          CategoryIcon::Shield, RGB(167, 139, 250), {}, {}, {},
-          nullptr, L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/DuncansPrivacy.exe",
-          L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/modules.txt" },
         { L"DuncansPhotoCommander.exe", L"Duncan's Photo Commander",
           L"Fotos sortieren und verbessern, Standortdaten entfernen, bevor du sie teilst.",
           CategoryIcon::Image, RGB(52, 199, 120), {}, {}, {},
@@ -1152,11 +1145,6 @@ private:
           L"Bilder, Audio und Video umwandeln, ohne Upload, auf Wunsch mit Zielgröße.",
           CategoryIcon::Convert, RGB(245, 194, 231), {}, {}, {},
           nullptr, L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/DuncansQuickConvert.exe",
-          L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/modules.txt" },
-        { L"DuncansBoost.exe", L"Duncan's Boost",
-          L"Dein Zock-Werkzeug: Hintergrund aufräumen, Overlay, Clips speichern und Fadenkreuz.",
-          CategoryIcon::Boost, RGB(250, 112, 76), {}, {}, {},
-          nullptr, L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/DuncansBoost.exe",
           L"https://github.com/Neox365/Duncans-Suite/releases/download/modules/modules.txt" },
         { L"DuncansEqualizer.exe", L"Duncan's Equalizer",
           L"Klang für den ganzen PC: Regler, Profile pro Programm, Raumkorrektur, Mikrofon.",
@@ -1385,7 +1373,7 @@ void SuiteWindow::Layout()
 
     const int top = m_banner.bottom + S(22), bottom = m_footer.top - S(16), gap = S(20);
     const int width = rc.right - 2 * m;
-    // 4 x 3 Raster (bis 12 Karten): Tidy | Driver Updater | PDF Reader | Privacy Shield / Photo Commander | Oggys Docs-Files | Duncan's Vault | Duncan's Office / Duncan's QuickConvert | Duncan's Boost | Duncan's Equalizer
+    // 4 x 3 Raster (bis 12 Karten), derzeit 10
     constexpr int kCols = 4, kRows = (kToolCount + kCols - 1) / kCols;
     const int h = (bottom - top - (kRows - 1) * gap) / kRows;
     const int w = (width - (kCols - 1) * gap) / kCols;
@@ -1695,7 +1683,7 @@ void SuiteWindow::Draw(HDC dc, int w, int h)
                   L"Es sind Programme ausgeblendet: Rechtsklick auf eine freie Stelle zeigt sie wieder", DT_CENTER | DT_END_ELLIPSIS);
     else if (!suite_safety::IsElevated())     // dezenter Hinweis: die Suite selbst braucht keine Adminrechte, zwei Programme schon
         DrawLabel(dc, m_fontSmall, Blend(kBackground, kTextDim, 70), { noteLeft, m_footer.top + S(13), m_footer.right - S(16), m_footer.bottom },
-                  L"Privacy Shield und Driver Updater fragen beim Start nach Administratorrechten", DT_CENTER | DT_END_ELLIPSIS);
+                  L"Der Driver Updater fragt beim Start nach Administratorrechten", DT_CENTER | DT_END_ELLIPSIS);
 
     if (m_settingsOpen)
         DrawSettings(dc, w, h);
@@ -1773,7 +1761,7 @@ void SuiteWindow::DrawSettings(HDC dc, int w, int h)
     };
     row(m_chkStart, m_draft.autostart, 8, L"Duncan's Suite mit Windows starten", L"Startet die Suite bei der Anmeldung (nur für dein Konto).");
     row(m_chkTrayClose, m_draft.trayOnClose, 13, L"Beim Schließen in den Infobereich minimieren", L"Das X versteckt die Suite neben der Uhr, statt sie zu beenden.");
-    row(m_chkRestore, m_draft.autoRestorePoint, 18, L"Vor kritischen Aktionen Wiederherstellungspunkt anlegen", L"Privacy Shield und Driver Updater sichern das System vorab.");
+    row(m_chkRestore, m_draft.autoRestorePoint, 18, L"Vor kritischen Aktionen Wiederherstellungspunkt anlegen", L"Control und Driver Updater sichern das System vorab.");
     row(m_chkAuto, m_draft.autoCheck, 7, L"Beim Start nach Updates suchen", L"Prüft beim Öffnen, ob eine neue Suite-Version vorliegt.");
     row(m_chkTrayLaunch, m_draft.trayOnLaunch, 14, L"Nach dem Start eines Programms minimieren", L"Die Suite zieht sich nach dem Starten in den Infobereich zurück.");
     row(m_chkEq, m_draft.autostartEq, 70, L"Equalizer mit Windows starten", L"Läuft im Hintergrund (Infobereich), Profile wechseln dann von selbst.");
@@ -1970,7 +1958,7 @@ void SuiteWindow::DrawInfo(HDC dc, int w, int h)
 {
     FillAlphaRect(dc, RECT{ 0, 0, w, h }, RGB(0, 0, 0), 150);
 
-    static const wchar_t* const kNames[kInfoTabs] = { L"Tidy", L"Driver Updater", L"PDF Reader", L"Privacy Shield", L"Photo", L"Docs-Files", L"Vault", L"Office", L"QuickConvert", L"Boost", L"Equalizer", L"Control", L"Suite" };
+    static const wchar_t* const kNames[kInfoTabs] = { L"Tidy", L"Driver Updater", L"PDF Reader", L"Photo", L"Docs-Files", L"Vault", L"Office", L"QuickConvert", L"Equalizer", L"Control", L"Suite" };
     const int pad = S(22), btnH = S(38);
     const int boxW = std::min(S(940), w - S(40)), boxH = std::min(S(700), h - S(50));
     RECT box{ (w - boxW) / 2, (h - boxH) / 2, (w - boxW) / 2 + boxW, (h - boxH) / 2 + boxH };
@@ -2827,7 +2815,7 @@ void SuiteWindow::OnClick(int, int)
     {
         const std::wstring dir = suite_safety::BackupsDir();
         if (dir.empty() || reinterpret_cast<INT_PTR>(ShellExecuteW(m_hwnd, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
-            ShowModal(L"Backup-Ordner", L"Es gibt noch keinen Backup-Ordner (er entsteht, sobald Privacy Shield etwas ändert) oder er ist nicht vertrauenswürdig:\n" + suite_safety::BackupsDirPath());
+            ShowModal(L"Backup-Ordner", L"Es gibt noch keinen Backup-Ordner (er entsteht, sobald Control etwas ändert) oder er ist nicht vertrauenswürdig:\n" + suite_safety::BackupsDirPath());
     }
     else if (pressed == 20)          // Logdatei anzeigen (existiert sie noch nicht, wird ihr Ordner geoeffnet)
     {
@@ -2838,7 +2826,7 @@ void SuiteWindow::OnClick(int, int)
         {
             const std::wstring dir = suite_safety::DataDir();
             if (dir.empty() || reinterpret_cast<INT_PTR>(ShellExecuteW(m_hwnd, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
-                ShowModal(L"Logdatei", L"Es gibt noch keine Logdatei. Sie entsteht, sobald Privacy Shield oder Driver Updater etwas ändern.");
+                ShowModal(L"Logdatei", L"Es gibt noch keine Logdatei. Sie entsteht, sobald Control oder Driver Updater etwas ändern.");
         }
     }
     else if (pressed == 21)          // sofort nach Updates suchen, Ergebnis als Hinweis in der Fusszeile
