@@ -40,4 +40,7 @@ std::vector<double> LogFreqs(int n, double lo = 20, double hi = 20000);
 std::vector<double> ResponseDbFromConfig(const std::string& config, const std::vector<double>& freqs, bool includePreamp = false);
 std::vector<double> ResponseDb(const Settings& s, const std::vector<double>& freqs, bool includePreamp = false);
 
+// "Original" fuer den Blindvergleich: nur eine Vorverstaerkung, so gewaehlt, dass es etwa gleich laut klingt wie mit Equalizer
+Settings MatchedBypass(const Settings& s);
+
 }  // namespace eq

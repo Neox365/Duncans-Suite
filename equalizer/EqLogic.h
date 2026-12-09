@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "HearingTest.h"
 #include "Soundstage.h"
 
 namespace eq {
@@ -43,6 +44,8 @@ struct Settings {
     bool spectrum = true;       // Live-Spektrum im Frequenzgang-Diagramm
     bool keepRunning = true;    // Fenster schliessen = im Infobereich weiterlaufen (Profilwechsel pro Geraet, Symbol)
     std::vector<std::string> extra;   // eingelesene Filterzeilen (z. B. AutoEq-Kopfhoerer-Korrektur), nur "Preamp:"/"Filter:"
+    int  hear[2][::hear::kFreqCount] = {};   // Hoertest-Kurve in dB je Ohr (links, rechts) und Frequenz; alle 0 = keine
+    bool steps = false;         // Schritte-Modus (Spiele): Explosionen und Dröhnen runter, Schritte und Nachladen hoch
     int  balance = 0;           // Links/Rechts-Ausgleich in dB: negativ = links lauter (rechts wird leiser), positiv = rechts lauter
     bool mono = false;          // beide Seiten bekommen denselben Ton (Mittelwert aus links und rechts)
     int  delay = 0;             // Laufzeitausgleich in ms: negativ = linke Seite spaeter, positiv = rechte Seite spaeter (z. B. ungleich aufgestellte Lautsprecher)
@@ -74,6 +77,7 @@ int PresetCount();
 const Preset& PresetAt(int index);
 int MatchPreset(const Settings& s);          // Index der Voreinstellung, die zu den Reglern passt, sonst -1
 int ClampGain(int db);
+bool HasHearing(const Settings& s);
 
 // Automatische Vorverstaerkung (<= 0 dB), damit die Lautstaerke durch Anhebungen, Bass und Sprache nicht uebersteuert
 int PreampDb(const Settings& s);

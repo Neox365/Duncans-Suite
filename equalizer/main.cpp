@@ -32,13 +32,15 @@ using std::min;
 #include "AppMixer.h"
 #include "AutoEqDialog.h"
 #include "RoomDialog.h"
+#include "HearingDialog.h"
+#include "BlindDialog.h"
 #include "AutoGain.h"
 #include "EqLogic.h"
 #include "FilterEditor.h"
 #include "Spectrum.h"
 
 #ifndef APP_VERSION
-#define APP_VERSION L"0.30.0"   // normalerweise aus CMake
+#define APP_VERSION L"0.31.0"   // normalerweise aus CMake
 #endif
 
 #ifdef _MSC_VER
@@ -126,6 +128,7 @@ struct App {
     bool abStage = false;                          // A/B: gerade wird ohne Raumklang gespielt (Equalizer bleibt)
     RECT stageAB{};
     bool roomMeasuring = false;                    // Raum-Messung laeuft: der Equalizer bleibt aus, auch wenn das Fenster den Fokus verliert
+    bool blind = false, blindOriginal = false;     // Blindvergleich laeuft / spielt gerade das Original
     bool abBypass = false;                         // A/B: gerade wird das Original (ohne Equalizer) gespielt
     RECT fxSeg[6][4]{};                            // Veredelungen: sechs Zeilen mit je vier Stufen-Knoepfen
     int mixVisible = 4;                            // so viele Programmzeilen passen in die Karte
@@ -181,7 +184,7 @@ void SyncActive() {                                 // aktuelle Regler/Schalter/
     eq::Profile& p = g.profiles[static_cast<size_t>(g.active)];
     for (int b = 0; b < eq::kBands; ++b) p.s.gains[b] = g.cfg.gains[b];
     p.s.preamp = g.cfg.preamp;
-    p.s.bass = g.cfg.bass; p.s.voice = g.cfg.voice; p.s.night = g.cfg.night; p.s.comp = g.cfg.comp; p.s.harm = g.cfg.harm; p.s.air = g.cfg.air; p.s.loud = g.cfg.loud; p.s.dialog = g.cfg.dialog; p.s.width = g.cfg.width; p.s.subsonic = g.cfg.subsonic; p.s.cross = g.cfg.cross; p.s.extra = g.cfg.extra;
+    p.s.bass = g.cfg.bass; p.s.voice = g.cfg.voice; p.s.night = g.cfg.night; p.s.comp = g.cfg.comp; p.s.harm = g.cfg.harm; p.s.air = g.cfg.air; p.s.loud = g.cfg.loud; p.s.dialog = g.cfg.dialog; p.s.width = g.cfg.width; p.s.subsonic = g.cfg.subsonic; p.s.cross = g.cfg.cross; p.s.extra = g.cfg.extra; std::memcpy(p.s.hear, g.cfg.hear, sizeof(p.s.hear)); p.s.steps = g.cfg.steps;
     p.s.balance = g.cfg.balance; p.s.mono = g.cfg.mono; p.s.delay = g.cfg.delay; p.s.irPath = g.cfg.irPath; p.s.stage = g.cfg.stage;
 }
 
@@ -189,7 +192,7 @@ void LoadActive() {                                 // Einstellungen des aktiven
     const eq::Profile& p = g.profiles[static_cast<size_t>(g.active)];
     for (int b = 0; b < eq::kBands; ++b) g.cfg.gains[b] = p.s.gains[b];
     g.cfg.preamp = p.s.preamp;
-    g.cfg.bass = p.s.bass; g.cfg.voice = p.s.voice; g.cfg.night = p.s.night; g.cfg.comp = p.s.comp; g.cfg.harm = p.s.harm; g.cfg.air = p.s.air; g.cfg.loud = p.s.loud; g.cfg.dialog = p.s.dialog; g.cfg.width = p.s.width; g.cfg.subsonic = p.s.subsonic; g.cfg.cross = p.s.cross; g.cfg.extra = p.s.extra;
+    g.cfg.bass = p.s.bass; g.cfg.voice = p.s.voice; g.cfg.night = p.s.night; g.cfg.comp = p.s.comp; g.cfg.harm = p.s.harm; g.cfg.air = p.s.air; g.cfg.loud = p.s.loud; g.cfg.dialog = p.s.dialog; g.cfg.width = p.s.width; g.cfg.subsonic = p.s.subsonic; g.cfg.cross = p.s.cross; g.cfg.extra = p.s.extra; std::memcpy(g.cfg.hear, p.s.hear, sizeof(g.cfg.hear)); g.cfg.steps = p.s.steps;
     g.cfg.balance = p.s.balance; g.cfg.mono = p.s.mono; g.cfg.delay = p.s.delay; g.cfg.irPath = p.s.irPath; g.cfg.stage = p.s.stage;
 }
 
@@ -210,11 +213,12 @@ eq::Settings Effective() {
 void ApplyNow() {
     KillTimer(g.hwnd, kTimerApply);
     if (g.installDir.empty()) return;
-    const eq::Settings applied = g.abBypass ? eq::BypassSettings(Effective()) : Effective();      // A/B: Original, ungefaehr gleich laut
+    const eq::Settings applied = g.blind && g.blindOriginal ? eq::MatchedBypass(Effective()) : g.abBypass ? eq::BypassSettings(Effective()) : Effective();      // A/B: Original, ungefaehr gleich laut
     switch (eq::ApplyToDir(g.installDir, applied)) {
     case eq::ApplyResult::Applied:
         g.needAdmin = false;
-        if (g.abBypass) SetStatus(L"Original (Lautstärke ungefähr angeglichen) – loslassen für den Equalizer", kOrange);
+        if (g.blind) SetStatus(L"Blindvergleich läuft", kOrange);        // nichts verraten
+        else if (g.abBypass) SetStatus(L"Original (Lautstärke ungefähr angeglichen) – loslassen für den Equalizer", kOrange);
         else if (g.abStage) SetStatus(L"Ohne Raumklang – loslassen für den Raumklang", kOrange);
         else SetStatus(g.cfg.enabled ? L"Übernommen – wirkt sofort" : L"Equalizer ist aus", kGreen);
         break;
@@ -675,6 +679,34 @@ void MeasureRoom() {
     }
 }
 
+// Hoertest: Toene je Ohr, daraus eine eigene Kurve fuer dieses Profil
+void HearingTestRun() {
+    if (g.installDir.empty()) { SetStatus(L"Equalizer APO fehlt noch", kOrange); return; }
+    auto bypass = [](bool on) { g.roomMeasuring = on; g.abBypass = on; ApplyNow(); };       // waehrend des Tests: ohne Equalizer
+    int gain[2][hear::kFreqCount] = {};
+    const bool ok = hear::RunHearingDialog(g.hwnd, g.fBody, g.dpi, bypass, gain);
+    g.roomMeasuring = false;
+    if (g.abBypass) { g.abBypass = false; ApplyNow(); }
+    if (ok) {
+        std::memcpy(g.cfg.hear, gain, sizeof(g.cfg.hear));
+        Changed();
+        SetStatus(eq::HasHearing(g.cfg) ? L"Hörtest-Kurve übernommen" : L"Hörtest: kein Ausgleich nötig", kGreen);
+    }
+}
+
+// Blindvergleich: Equalizer gegen Original in gleicher Lautstaerke, ohne zu wissen, was laeuft
+void BlindTestRun() {
+    if (g.installDir.empty()) { SetStatus(L"Equalizer APO fehlt noch", kOrange); return; }
+    if (!g.cfg.enabled) { SetStatus(L"Für den Blindvergleich bitte erst den Equalizer anschalten", kOrange); return; }
+    g.roomMeasuring = true;                          // kein automatischer Profilwechsel waehrenddessen
+    g.blind = true;
+    g.blindOriginal = false;
+    ApplyNow();
+    blind::RunBlindDialog(g.hwnd, g.fBody, g.dpi, [](bool original) { g.blindOriginal = original; ApplyNow(); });
+    g.blind = g.blindOriginal = g.roomMeasuring = false;
+    ApplyNow();
+}
+
 // AutoEq-Suche: Modell im Verzeichnis suchen, die Korrektur aus dem Internet laden und uebernehmen
 void SearchAutoEq() {
     std::wstring dir = g.settingsPath;
@@ -917,6 +949,10 @@ void OptionsMenu() {
     AppendMenuW(menu, MF_STRING | (SoundActive() ? MF_CHECKED : 0), 2, L"Klang …");
     AppendMenuW(menu, MF_STRING, 3, L"Teilen …");
     AppendMenuW(menu, MF_STRING, 8, L"Raum-Messung (Mikrofon): Lautsprecher und Raum ausgleichen …");
+    AppendMenuW(menu, MF_STRING | (g.cfg.steps ? MF_CHECKED : 0), 11, L"Schritte-Modus (Spiele): Schritte lauter, Explosionen leiser");
+    AppendMenuW(menu, MF_STRING, 12, L"Blindvergleich: Equalizer gegen Original …");
+    AppendMenuW(menu, MF_STRING, 9, L"Hörtest: Kurve für dein Gehör …");
+    if (eq::HasHearing(g.cfg)) AppendMenuW(menu, MF_STRING, 10, L"Hörtest-Kurve entfernen");
     AppendMenuW(menu, MF_STRING, 7, L"AutoEq-Suche: Kopfhörer-Modell …");
     AppendMenuW(menu, MF_STRING, 4, L"AutoEq-Datei laden …");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -933,6 +969,10 @@ void OptionsMenu() {
     else if (cmd == 4) ImportAutoEq();
     else if (cmd == 7) SearchAutoEq();
     else if (cmd == 8) MeasureRoom();
+    else if (cmd == 9) HearingTestRun();
+    else if (cmd == 11) { g.cfg.steps = !g.cfg.steps; Changed(); }
+    else if (cmd == 12) BlindTestRun();
+    else if (cmd == 10) { std::memset(g.cfg.hear, 0, sizeof(g.cfg.hear)); Changed(); SetStatus(L"Hörtest-Kurve entfernt", kGreen); }
     else if (cmd == 6) { g.cfg.subsonic = !g.cfg.subsonic; Changed(); }
     else if (cmd == 5) {
         const std::wstring q = L"Profil „" + g.profiles[static_cast<size_t>(g.active)].name + L"“ wirklich löschen?";

@@ -170,6 +170,36 @@ int MatchPreset(const Settings& s)
     return -1;
 }
 
+bool HasHearing(const Settings& s)
+{
+    for (int e = 0; e < 2; ++e)
+        for (int i = 0; i < ::hear::kFreqCount; ++i)
+            if (s.hear[e][i] != 0)
+                return true;
+    return false;
+}
+
+static std::string HearText(const Settings& s)
+{
+    std::string t;
+    for (int e = 0; e < 2; ++e)
+        for (int i = 0; i < ::hear::kFreqCount; ++i)
+            t += (t.empty() ? "" : ",") + std::to_string(std::clamp(s.hear[e][i], ::hear::kMinGain, ::hear::kMaxGain));
+    return t;
+}
+
+static void ParseHear(const std::string& val, Settings& s)
+{
+    size_t p = 0;
+    for (int k = 0; k < 2 * ::hear::kFreqCount; ++k)
+    {
+        const int v = p < val.size() ? std::atoi(val.c_str() + p) : 0;
+        s.hear[k / ::hear::kFreqCount][k % ::hear::kFreqCount] = std::clamp(v, ::hear::kMinGain, ::hear::kMaxGain);
+        const size_t c = val.find(',', p);
+        p = c == std::string::npos ? val.size() : c + 1;
+    }
+}
+
 int PreampDb(const Settings& s)
 {
     int peak = 0;
@@ -186,6 +216,13 @@ int PreampDb(const Settings& s)
         peak += loudP[ClampLevel(s.loud)] + dialogP[ClampLevel(s.dialog)] + widthP[ClampLevel(s.width)];
     }
     peak += ClampHarm(s.harm);                     // Obertoene der Bass-Fuelle brauchen etwas Luft
+    if (s.steps)
+        peak += 5;
+    int ear = 0;                                    // Hoertest-Kurve: Luft fuer die groesste Anhebung
+    for (int e = 0; e < 2; ++e)
+        for (int i = 0; i < ::hear::kFreqCount; ++i)
+            ear = std::max(ear, std::clamp(s.hear[e][i], 0, ::hear::kMaxGain));
+    peak += ear;
     return -std::min(peak, 18);
 }
 
@@ -410,7 +447,7 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
     const bool useWidth = wd > 0 && !s.mono && !useStage;                    // Breite: bei Mono und im Raumklang ueberfluessig
     const bool useDialog = dg > 0;
     const bool useMs = useCross || useWidth || useDialog;
-    if (!anyBand && !s.bass && !s.voice && !s.night && s.extra.empty() && s.preamp == 0 && balance == 0 && delay == 0 && !s.mono && !useIr && !useStage && !useComp && !useMs && ld == 0 && !s.subsonic)
+    if (!anyBand && !s.bass && !s.voice && !s.night && s.extra.empty() && s.preamp == 0 && balance == 0 && delay == 0 && !s.mono && !useIr && !useStage && !useComp && !useMs && ld == 0 && !s.subsonic && !s.steps && !HasHearing(s))
         return t + "# Alle Regler stehen auf 0\r\n";
     if (TotalPreampDb(s) != 0)
         t += "Preamp: " + Num(TotalPreampDb(s)) + " dB\r\n";
@@ -444,6 +481,13 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
         t += "Filter: ON LSC Fc 100 Hz Gain " + Num(lo[ld]) + " dB\r\n";      // Lautheits-Ausgleich: Tiefen und Hoehen hoch, die Mitten bleiben
         t += "Filter: ON HSC Fc 8000 Hz Gain " + Num(hi[ld]) + " dB\r\n";
     }
+    if (s.steps)
+    {
+        t += "Filter: ON LSC Fc 120 Hz Gain -8 dB\r\n";          // Explosionen und Motoren
+        t += "Filter: ON PK Fc 300 Hz Gain -3 dB Q 1.0\r\n";
+        t += "Filter: ON PK Fc 2500 Hz Gain 4 dB Q 1.0\r\n";     // Schritte, Nachladen, Tueren
+        t += "Filter: ON PK Fc 4500 Hz Gain 5 dB Q 1.2\r\n";
+    }
     if (s.subsonic)
         t += "Filter: ON HP Fc 30 Hz\r\n";                                   // Tiefen-Schutz: nichts unter 30 Hz
     size_t n = 0;
@@ -452,6 +496,17 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
         if (n++ >= kMaxExtraLines || !IsSafeFilterLine(line))
             continue;
         t += line + "\r\n";
+    }
+    if (HasHearing(s))
+    {
+        for (int e = 0; e < 2; ++e)                                          // Hoertest-Kurve: je Ohr eigene Filter
+        {
+            t += e ? "Channel: R\r\n" : "Channel: L\r\n";
+            for (int i = 0; i < ::hear::kFreqCount; ++i)
+                if (s.hear[e][i] != 0)
+                    t += "Filter: ON PK Fc " + Num(::hear::kFreqs[i]) + " Hz Gain " + Num(std::clamp(s.hear[e][i], ::hear::kMinGain, ::hear::kMaxGain)) + " dB Q 1.4\r\n";
+        }
+        t += "Channel: all\r\n";
     }
     if (useIr)
         t += "Convolution: " + irFile + "\r\n";                              // Raum-/Kopfhoerer-Korrektur aus der Impulsantwort
@@ -558,7 +613,7 @@ std::wstring SettingsPath()
 bool SaveSettings(const Settings& s, const std::wstring& path)
 {
     std::string t = std::string("enabled=") + (s.enabled ? "1" : "0") + "\r\nkeeprunning=" + (s.keepRunning ? "1" : "0") + "\r\nhotkeys=" + (s.hotkeys ? "1" : "0") + "\r\nspectrum=" + (s.spectrum ? "1" : "0") + "\r\nautogain=" + (s.autoGain ? "1" : "0") + "\r\nbass=" + (s.bass ? "1" : "0") +
-                    "\r\nvoice=" + (s.voice ? "1" : "0") + "\r\nnight=" + (s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(s.comp)) + "\r\nharm=" + Num(ClampHarm(s.harm)) + "\r\nair=" + Num(ClampLevel(s.air)) + "\r\nloud=" + Num(ClampLevel(s.loud)) + "\r\ndialog=" + Num(ClampLevel(s.dialog)) + "\r\nwidth=" + Num(ClampLevel(s.width)) + "\r\nsubsonic=" + (s.subsonic ? "1" : "0") + "\r\ncross=" + Num(ClampCross(s.cross)) + "\r\nbalance=" + Num(std::clamp(s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(s.delay, -kMaxDelay, kMaxDelay)) + "\r\nmicfx=" + Num(ClampLevel(s.micFx)) + "\r\nmic=" + Num(s.micMode) + "\r\nmicdevice=" + ToUtf8(s.micDevice) + "\r\nir=" + ToUtf8(s.irPath) + "\r\nstage=" + StageText(s.stage) + "\r\ngains=";
+                    "\r\nvoice=" + (s.voice ? "1" : "0") + "\r\nnight=" + (s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(s.comp)) + "\r\nharm=" + Num(ClampHarm(s.harm)) + "\r\nair=" + Num(ClampLevel(s.air)) + "\r\nloud=" + Num(ClampLevel(s.loud)) + "\r\ndialog=" + Num(ClampLevel(s.dialog)) + "\r\nwidth=" + Num(ClampLevel(s.width)) + "\r\nsubsonic=" + (s.subsonic ? "1" : "0") + "\r\ncross=" + Num(ClampCross(s.cross)) + "\r\nbalance=" + Num(std::clamp(s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(s.delay, -kMaxDelay, kMaxDelay)) + "\r\nmicfx=" + Num(ClampLevel(s.micFx)) + "\r\nmic=" + Num(s.micMode) + "\r\nmicdevice=" + ToUtf8(s.micDevice) + "\r\nir=" + ToUtf8(s.irPath) + "\r\nsteps=" + (s.steps ? "1" : "0") + "\r\nhear=" + HearText(s) + "\r\nstage=" + StageText(s.stage) + "\r\ngains=";
     for (int b = 0; b < kBands; ++b)
         t += (b ? "," : "") + Num(ClampGain(s.gains[b]));
     t += "\r\n";
@@ -597,6 +652,8 @@ bool LoadSettings(Settings& s, const std::wstring& path)
         else if (key == "loud") s.loud = ClampLevel(std::atoi(val.c_str()));
         else if (key == "dialog") s.dialog = ClampLevel(std::atoi(val.c_str()));
         else if (key == "width") s.width = ClampLevel(std::atoi(val.c_str()));
+        else if (key == "steps") s.steps = val == "1";
+        else if (key == "hear") ParseHear(val, s);
         else if (key == "subsonic") s.subsonic = val == "1";
         else if (key == "cross") s.cross = ClampCross(std::atoi(val.c_str()));
         else if (key == "balance") s.balance = std::clamp(std::atoi(val.c_str()), -kMaxBalance, kMaxBalance);
@@ -872,7 +929,7 @@ const wchar_t* TemplateHint(int i)
 void ApplyTemplate(Settings& s, int i)
 {
     for (int b = 0; b < kBands; ++b) s.gains[b] = 0;
-    s.preamp = 0; s.bass = false; s.voice = false; s.night = false; s.subsonic = false;
+    s.preamp = 0; s.bass = false; s.voice = false; s.night = false; s.subsonic = false; s.steps = false;
     s.comp = s.harm = s.air = s.loud = s.dialog = s.width = s.cross = 0;
     auto preset = [&](const wchar_t* name) {
         for (int k = 0; k < PresetCount(); ++k)
@@ -951,7 +1008,7 @@ static std::string ProfileBlock(const Profile& p, bool withDevice)
 {
     std::string t = "[profile]\r\nname=" + ToUtf8(p.name) + "\r\ndevice=" + (withDevice ? ToUtf8(p.device) : std::string()) + "\r\napps=" + (withDevice ? AppsLine(p) : std::string()) + "\r\nbass=" + (p.s.bass ? "1" : "0") +
                     "\r\nvoice=" + (p.s.voice ? "1" : "0") + "\r\nnight=" + (p.s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(p.s.comp)) + "\r\nharm=" + Num(ClampHarm(p.s.harm)) + "\r\nair=" + Num(ClampLevel(p.s.air)) + "\r\nloud=" + Num(ClampLevel(p.s.loud)) + "\r\ndialog=" + Num(ClampLevel(p.s.dialog)) + "\r\nwidth=" + Num(ClampLevel(p.s.width)) + "\r\nsubsonic=" + (p.s.subsonic ? "1" : "0") + "\r\ncross=" + Num(ClampCross(p.s.cross)) + "\r\nbalance=" + Num(std::clamp(p.s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (p.s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(p.s.delay, -kMaxDelay, kMaxDelay)) +
-                    (withDevice && !p.s.irPath.empty() ? "\r\nir=" + ToUtf8(p.s.irPath) : std::string()) + "\r\nstage=" + StageText(p.s.stage) + "\r\npreamp=" + Num(std::clamp(p.s.preamp, -kMaxGain, kMaxGain)) + "\r\ngains=";
+                    (withDevice && !p.s.irPath.empty() ? "\r\nir=" + ToUtf8(p.s.irPath) : std::string()) + "\r\nsteps=" + (p.s.steps ? "1" : "0") + "\r\nhear=" + HearText(p.s) + "\r\nstage=" + StageText(p.s.stage) + "\r\npreamp=" + Num(std::clamp(p.s.preamp, -kMaxGain, kMaxGain)) + "\r\ngains=";
     for (int b = 0; b < kBands; ++b)
         t += (b ? "," : "") + Num(ClampGain(p.s.gains[b]));
     t += "\r\n";
@@ -1080,6 +1137,8 @@ bool ParseProfiles(const std::string& data, std::vector<Profile>& list, int& act
         else if (key == "loud") p.s.loud = ClampLevel(std::atoi(val.c_str()));
         else if (key == "dialog") p.s.dialog = ClampLevel(std::atoi(val.c_str()));
         else if (key == "width") p.s.width = ClampLevel(std::atoi(val.c_str()));
+        else if (key == "steps") p.s.steps = val == "1";
+        else if (key == "hear") ParseHear(val, p.s);
         else if (key == "subsonic") p.s.subsonic = val == "1";
         else if (key == "cross") p.s.cross = ClampCross(std::atoi(val.c_str()));
         else if (key == "balance") p.s.balance = std::clamp(std::atoi(val.c_str()), -kMaxBalance, kMaxBalance);

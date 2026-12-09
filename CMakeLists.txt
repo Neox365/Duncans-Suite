@@ -9,7 +9,7 @@ set(VAULT_VER "0.7.1")
 set(OFFICE_VER "0.9.1")
 set(QUICKCONVERT_VER "0.5.0")
 set(BOOST_VER "0.14.0")
-set(EQUALIZER_VER "0.30.0")
+set(EQUALIZER_VER "0.31.0")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -275,6 +275,8 @@ add_executable(DuncansEqualizer WIN32
     equalizer/AutoEqDialog.cpp
     equalizer/RoomMeasure.cpp
     equalizer/RoomDialog.cpp
+    equalizer/HearingDialog.cpp
+    equalizer/BlindDialog.cpp
     src/Icons.cpp
     resources/equalizer.rc
 )
