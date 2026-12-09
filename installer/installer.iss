@@ -3,7 +3,7 @@
 ; Komplett-Installer (alle Programme enthalten):                                    ISCC.exe /DFull=1 installer\installer.iss
 
 #define MyAppName      "Duncan's Driver Updater"
-#define MyAppVersion   "1.1.50"
+#define MyAppVersion   "1.1.51"
 #define MyAppPublisher "Duncan"
 #define MyAppExeName   "DuncansDriverUpdater.exe"
 ; Duncan's Suite: zentraler Launcher (Haupt-Startverknuepfung fuer Desktop und Startmenue)
@@ -66,12 +66,10 @@ Source: "..\release\DuncansVault.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\release\DuncansOffice.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Duncan's QuickConvert (Medien-Konverter)
 Source: "..\release\DuncansQuickConvert.exe"; DestDir: "{app}"; Flags: ignoreversion
-; Duncan's Boost (Zock-Modus)
-Source: "..\release\DuncansBoost.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Duncan's Equalizer (Klang-Regler, bedient Equalizer APO)
 Source: "..\release\DuncansEqualizer.exe"; DestDir: "{app}"; Flags: ignoreversion
-; Duncan's Privacy Shield (Administratorrechte, Registry-Einstellungen mit Sicherung)
-Source: "..\release\DuncansPrivacy.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Duncan's Control (Boost und Privacy Shield in einem Fenster)
+Source: "..\release\DuncansControl.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Hersteller-Tabelle fuer den Grafiktreiber-Abgleich (vom Nutzer editierbar)
 Source: "..\release\vendor_releases.json"; DestDir: "{app}"; Flags: ignoreversion
 #endif
@@ -86,12 +84,18 @@ Name: "{group}\Oggys Docs-Files"; Filename: "{app}\OggysDocsFiles.exe"
 Name: "{group}\Duncan's Vault"; Filename: "{app}\DuncansVault.exe"
 Name: "{group}\Duncan's Office"; Filename: "{app}\DuncansOffice.exe"
 Name: "{group}\Duncan's QuickConvert"; Filename: "{app}\DuncansQuickConvert.exe"
-Name: "{group}\Duncan's Boost"; Filename: "{app}\DuncansBoost.exe"
 Name: "{group}\Duncan's Equalizer"; Filename: "{app}\DuncansEqualizer.exe"
-Name: "{group}\Duncan's Privacy Shield"; Filename: "{app}\DuncansPrivacy.exe"
+Name: "{group}\Duncan's Control"; Filename: "{app}\DuncansControl.exe"
 #endif
 Name: "{group}\{cm:UninstallProgram,{#SuiteName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#SuiteName}"; Filename: "{app}\{#SuiteExeName}"; Tasks: desktopicon
+
+[InstallDelete]
+; Boost und Privacy Shield stecken jetzt in Duncan's Control
+Type: files; Name: "{app}\DuncansBoost.exe"
+Type: files; Name: "{app}\DuncansPrivacy.exe"
+Type: files; Name: "{group}\Duncan's Boost.lnk"
+Type: files; Name: "{group}\Duncan's Privacy Shield.lnk"
 
 [UninstallDelete]
 ; Programme, die die Suite per "Herunterladen"/Update nachgeladen hat (Tidy bleibt unberuehrt, es hat einen eigenen Installer)
@@ -106,8 +110,10 @@ Type: files; Name: "{localappdata}\DuncansOffice\DuncansOffice.exe*"
 Type: files; Name: "{localappdata}\DuncansQuickConvert\DuncansQuickConvert.exe*"
 Type: files; Name: "{localappdata}\DuncansBoost\DuncansBoost.exe*"
 Type: files; Name: "{localappdata}\DuncansEqualizer\DuncansEqualizer.exe*"
+Type: files; Name: "{localappdata}\DuncansControl\DuncansControl.exe*"
 Type: dirifempty; Name: "{localappdata}\DuncansDriverUpdater"
 Type: dirifempty; Name: "{localappdata}\DuncansPdf"
+Type: dirifempty; Name: "{localappdata}\DuncansControl"
 Type: dirifempty; Name: "{localappdata}\DuncansPrivacy"
 Type: dirifempty; Name: "{localappdata}\DuncansPhotoCommander"
 Type: dirifempty; Name: "{localappdata}\OggysDocsFiles"

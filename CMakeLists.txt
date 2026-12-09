@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(DuncansDriverUpdater VERSION 1.5.0 LANGUAGES CXX RC)
 # Programmversionen unabhaengig voneinander (project VERSION oben = Driver Updater)
-set(SUITE_VER "1.1.50")
+set(SUITE_VER "1.1.51")
 set(PDF_VER "1.9.1")
 set(PHOTO_VER "0.8.0")
 set(DOCS_VER "0.18.0")
@@ -9,6 +9,7 @@ set(VAULT_VER "0.7.1")
 set(OFFICE_VER "0.9.1")
 set(QUICKCONVERT_VER "0.5.0")
 set(BOOST_VER "0.14.0")
+set(CONTROL_VER "0.1.0")
 set(EQUALIZER_VER "0.31.0")
 
 set(CMAKE_CXX_STANDARD 17)
@@ -288,7 +289,7 @@ add_executable(DuncansControl WIN32
     resources/control.rc
 )
 target_compile_definitions(DuncansControl PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 DUNCANS_CONTROL
-                           APP_VERSION=L\"0.1.0\")
+                           APP_VERSION=L\"${CONTROL_VER}\")
 if(MSVC)
     target_compile_options(DuncansControl PRIVATE /utf-8 /W4 /permissive-)
     set_property(TARGET DuncansControl PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

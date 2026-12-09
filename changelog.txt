@@ -742,7 +742,15 @@
 - Writer: Fett, Kursiv, Unterstrichen, Schriftgröße, Ausrichtung, Wort- und Zeichenzähler; Öffnen und Speichern als .rtf und .txt, Export als PDF (nur Text) und Drucken.
 - Sheets: Tabelle A–Z × 1–100 mit Formelzeile und den Funktionen SUMME, MITTELWERT, MIN, MAX und ANZAHL; Öffnen und Speichern als .csv.
 
+[DuncansControl.exe]
+## 0.1.0 | 2026-12-09
+- Neu: Duncan's Control vereint Boost und Privacy Shield in einem Fenster: Übersicht mit Zock-Modus, Live-Werten und Datenschutz-Stand, dazu die Seiten Zocken und Privatsphäre. Deine bisherigen Einstellungen gelten weiter.
+
 [DuncansSuite.exe]
+## 1.1.51 | 2026-12-09
+- Neu: Karte „Duncan's Control“.
+- Entfernt: Die Karten „Boost“ und „Privacy Shield“. Beides steckt jetzt in Control, deine Einstellungen gelten weiter. Schon installierte Programme bleiben auf deinem PC.
+
 ## 1.1.50 | 2026-12-09
 - Entfernt: „Duncan's Scratchpad“ (früher Clip) gehört nicht mehr zur Suite. Die Karte, der Autostart-Schalter und der Reiter bei den Neuigkeiten sind weg. Ein schon installiertes Scratchpad bleibt auf dem PC und läuft weiter, es bekommt aber keine Updates mehr. Wer es nicht mehr will: im Programm den Start mit Windows ausschalten, es beenden und die Datei löschen.
 ## 1.1.49 | 2026-11-21
