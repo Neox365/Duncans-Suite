@@ -35,6 +35,7 @@ add_executable(DuncansDriverUpdater WIN32
     src/VendorLinks.cpp
     src/SuiteSafety.cpp
     src/VendorReleases.cpp
+    src/ProgramUpdates.cpp
     src/Utils.cpp
     resources/app.rc
 )
@@ -55,7 +56,7 @@ else()
 endif()
 
 # Benoetigte Windows-Bibliotheken
-target_link_libraries(DuncansDriverUpdater PRIVATE setupapi cfgmgr32 user32 gdi32 dwmapi advapi32 shell32 ole32 oleaut32 gdiplus comdlg32 msimg32 wininet bcrypt)
+target_link_libraries(DuncansDriverUpdater PRIVATE setupapi cfgmgr32 user32 gdi32 dwmapi advapi32 shell32 ole32 oleaut32 gdiplus comdlg32 msimg32 wininet bcrypt comctl32 uxtheme)
 
 # Default-Hersteller-Tabelle (resources/vendor_releases.json) bei jedem Build neben die EXE kopieren.
 # Dort liest sie die App; der Installer packt genau diese Kopie. Aenderungen daher in resources/ machen.
@@ -261,6 +262,42 @@ else()
     target_link_options(DuncansBoost PRIVATE -municode -mwindows -static -s -Wl,--gc-sections)
 endif()
 target_link_libraries(DuncansBoost PRIVATE user32 gdi32 shell32 ole32 dwmapi gdiplus advapi32 powrprof psapi pdh d3d11 dxgi mfplat mfreadwrite mfuuid mmdevapi iphlpapi ws2_32)
+
+# ---- Duncan's Control: Boost und Privacy Shield in einem Fenster ----
+add_executable(DuncansControl WIN32
+    control/main.cpp
+    boost/ClipRec.cpp
+    boost/ClipAudio.cpp
+    boost/Screenshot.cpp
+    boost/GameScan.cpp
+    boost/OverlayLogic.cpp
+    boost/OverlayWindow.cpp
+    boost/main.cpp
+    boost/BoostLogic.cpp
+    boost/AudioFocus.cpp
+    boost/AudioSystem.cpp
+    boost/Crosshair.cpp
+    boost/CrosshairWindow.cpp
+    boost/Profiles.cpp
+    boost/LiveStats.cpp
+    src/Icons.cpp
+    privacy/main.cpp
+    privacy/PrivacyRules.cpp
+    privacy/Connections.cpp
+    src/SuiteSafety.cpp
+    resources/control.rc
+)
+target_compile_definitions(DuncansControl PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 DUNCANS_CONTROL
+                           APP_VERSION=L\"0.1.0\")
+if(MSVC)
+    target_compile_options(DuncansControl PRIVATE /utf-8 /W4 /permissive-)
+    set_property(TARGET DuncansControl PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    target_link_options(DuncansControl PRIVATE /MANIFEST:NO)
+else()
+    target_compile_options(DuncansControl PRIVATE -Os -ffunction-sections -fdata-sections)
+    target_link_options(DuncansControl PRIVATE -municode -mwindows -static -s -Wl,--gc-sections)
+endif()
+target_link_libraries(DuncansControl PRIVATE user32 gdi32 shell32 ole32 dwmapi gdiplus advapi32 oleaut32 taskschd iphlpapi ws2_32 powrprof psapi pdh d3d11 dxgi mfplat mfreadwrite mfuuid mmdevapi)
 
 # ---- Duncan's Equalizer: Klang-Regler fuer den ganzen PC, bedient Equalizer APO (Win32 + GDI, keine Administratorrechte; Logik in equalizer/EqLogic) ----
 add_executable(DuncansEqualizer WIN32

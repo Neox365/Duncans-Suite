@@ -6,6 +6,9 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#ifdef DUNCANS_CONTROL
+#include "../control/Pages.h"
+#endif
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -983,6 +986,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 }  // namespace
 
+#ifndef DUNCANS_CONTROL
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     {   // --reapply (geplante Aufgabe beim Anmelden): zurueckgesetzte Einstellungen still wiederherstellen, kein Fenster
         int argc = 0;
@@ -1041,3 +1045,62 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     IconsShutdown();
     return static_cast<int>(m.wParam);
 }
+#else
+namespace privacypage {
+
+bool HandleReapply(int& exitCode) {
+    {   // --reapply (geplante Aufgabe beim Anmelden): zurueckgesetzte Einstellungen still wiederherstellen, kein Fenster
+        int argc = 0;
+        LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+        const bool reapply = argv && argc >= 2 && std::wstring(argv[1]) == L"--reapply";
+        if (argv) LocalFree(argv);
+        if (reapply) {
+            if (!suite_safety::IsElevated()) { exitCode = 5; return true; }
+            std::vector<std::wstring> titles, errors;
+            const int n = privacy::ReapplyMissing(titles, errors);
+            suite_safety::Log(L"PrivacyShield", L"Schutz erneuern (Anmeldung): " + std::to_wstring(n) + L" Einstellung(en) wiederhergestellt");
+            for (const std::wstring& t : titles) suite_safety::Log(L"PrivacyShield", L"  wiederhergestellt: " + t);
+            for (const std::wstring& e : errors) suite_safety::Log(L"PrivacyShield", L"  FEHLER: " + e);
+            exitCode = errors.empty() ? 0 : 1;
+            return true;
+        }
+    }
+    return false;
+}
+
+HWND Create(HINSTANCE inst, HWND parent) {
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = inst;
+    wc.lpszClassName = L"DuncansPrivacyShieldPage";
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hIcon = wc.hIconSm = LoadIconW(inst, MAKEINTRESOURCEW(1));
+    RegisterClassExW(&wc);
+
+    g.dpi = GetDpiForSystem();
+    MakeFonts();
+    g.dpi = GetDpiForWindow(parent);
+    g.hwnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_CHILD | WS_CLIPSIBLINGS, 0, 0, 100, 100, parent, nullptr, inst, nullptr);
+    if (!g.hwnd) return nullptr;
+    g.dpi = GetDpiForWindow(g.hwnd);
+    MakeFonts();
+    privacy::SeedWantedFromBackup();                   // erster Start mit dieser Version: bisherige Einstellungen als gewuenscht merken
+    g.watchOn = privacy::WatchTaskExists();
+    if (g.watchOn) {
+        wchar_t exe[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        privacy::RefreshWatchCopy(exe);                // die Kopie der Aufgabe bleibt auf dem Stand dieses Programms
+    }
+    RefreshApplied();
+    InitCollapsed();
+    Layout();
+    if (!g.missing.empty()) SetStatus(L"Windows hat " + std::to_wstring(g.missing.size()) + L" deiner Einstellungen zurückgesetzt – oben mit „Erneut anwenden“ wiederherstellen.", kOrange);
+    else SetStatus(g.hasBackup ? L"" : L"Vor der ersten Änderung wird ein Wiederherstellungspunkt erstellt.", kTextDim);
+    return g.hwnd;
+}
+
+void ApplyRecommended() { Activate(H_ALL); }
+
+}  // namespace privacypage
+#endif
