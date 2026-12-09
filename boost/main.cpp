@@ -6,6 +6,9 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#ifdef DUNCANS_CONTROL
+#include "../control/Pages.h"
+#endif
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -1133,6 +1136,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 }  // namespace
 
+#ifndef DUNCANS_CONTROL
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     darkmenus::Enable();
     HANDLE single = CreateMutexW(nullptr, TRUE, L"DuncansBoost.Single");
@@ -1193,3 +1197,67 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     CoUninitialize();
     return static_cast<int>(m.wParam);
 }
+#else
+namespace boostpage {
+
+HWND Create(HINSTANCE inst, HWND parent) {
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = inst;
+    wc.lpszClassName = L"DuncansBoostPage";
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hIcon = wc.hIconSm = LoadIconW(inst, MAKEINTRESOURCEW(1));
+    RegisterClassExW(&wc);
+
+    g.dpi = GetDpiForSystem();
+    MakeFonts();
+    g.dpi = GetDpiForWindow(parent);
+    g.hwnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_CHILD | WS_CLIPSIBLINGS, 0, 0, 100, 100, parent, nullptr, inst, nullptr);
+    if (!g.hwnd) return nullptr;
+    g.dpi = GetDpiForWindow(g.hwnd);
+    MakeFonts();
+
+    const bool firstRun = !boostmode::SettingsFileExists();
+    g.cfg = boostmode::LoadSettings();
+    g.cfg.optPower = true;          // einfach halten: Hoechstleistung und Neustart der Programme sind immer an,
+    g.cfg.optRestart = true;        // Benachrichtigungen werden nicht angefasst
+    g.cfg.optToast = false;
+    g.state = boostmode::LoadState();
+    g.profiles = boostmode::LoadProfiles();
+    RefreshApps();
+    if (firstRun) {                 // erster Start: laufende, unkritische Hintergrundhelfer (Cloud-Sync, Firmenchat) vorhaken
+        for (const std::wstring& e : boostmode::SuggestedHelpers())
+            if (std::any_of(g.apps.begin(), g.apps.end(), [&](const boostmode::AppInfo& a) { return a.exe == e && a.procCount > 0; })) g.cfg.closeApps.push_back(e);
+        SaveCfg();
+    }
+    Layout();
+    if (g.state.active) SetStatus(L"Der Zock-Modus war noch aktiv (frühere Sitzung). Zum Wiederherstellen ausschalten.", kOrange);
+    SetTimer(g.hwnd, kTimerAuto, 3000, nullptr);
+    SetTimer(g.hwnd, kTimerList, 5000, nullptr);
+    g.live = std::make_unique<boostmode::LiveStats>();
+    g.cur = g.live->Sample();
+    SetTimer(g.hwnd, kTimerLive, 1000, nullptr);
+    SetTimer(g.hwnd, kTimerAudio, 700, nullptr);
+    SetTimer(g.hwnd, kTimerCross, 500, nullptr);
+    SetTimer(g.hwnd, kTimerClip, 1500, nullptr);
+    SetTimer(g.hwnd, kTimerOverlay, 500, nullptr);
+    g.overlay.SetActionHandler([](int a) { PostMessageW(g.hwnd, WM_OVERLAY_ACTION, static_cast<WPARAM>(a), 0); });
+    return g.hwnd;
+}
+
+Info Get() {
+    Info i;
+    i.active = g.state.active;
+    i.busy = g.busy;
+    i.closeCount = static_cast<int>(g.cfg.closeApps.size());
+    i.live = g.cur;
+    return i;
+}
+
+void Toggle() { Activate(H_HERO); }
+
+void Activated() { if (g.hwnd) SendMessageW(g.hwnd, WM_ACTIVATE, WA_ACTIVE, 0); }
+
+}  // namespace boostpage
+#endif

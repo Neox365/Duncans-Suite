@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "ProgramUpdates.h"
 
 #include <dwmapi.h>
 #include <windowsx.h>
@@ -324,7 +325,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp)
                 return TRUE;
             }
             bool clickable = (m_buttonHover && !Busy()) || m_installHover || m_gearHover || m_aboutHover || m_dragThumb ||
-                             PtInRect(&m_sortRect, cur) || PtInRect(&m_exportRect, cur) || PtInRect(&m_historyRect, cur) || m_hoverAction != 0 || m_hoverHeader != -1;
+                             PtInRect(&m_sortRect, cur) || PtInRect(&m_exportRect, cur) || PtInRect(&m_historyRect, cur) || PtInRect(&m_programsRect, cur) || m_hoverAction != 0 || m_hoverHeader != -1;
             for (int i = 0; i < 3; ++i)
                 clickable = clickable || PtInRect(&m_chipRect[i], cur);
             if (!clickable)
@@ -1282,6 +1283,8 @@ void MainWindow::OnLButtonDown(int x, int y)
         ExportCsv();
     else if (PtInRect(&m_historyRect, pt))
         ShowHistory();
+    else if (PtInRect(&m_programsRect, pt))
+        RunProgramUpdates(m_hwnd, m_fontSmall, GetDpiForWindow(m_hwnd));
     else if (PtInRect(&m_buttonRect, pt))
         StartScan();
     else if (ShowInstallButton() && PtInRect(&m_installRect, pt))
@@ -1796,6 +1799,7 @@ void MainWindow::Layout()
         m_exportRect = { m_statusRect.right - pad - S(170), top, m_statusRect.right - pad, top + S(30) };
         m_sortRect = { m_exportRect.left - S(10) - S(250), top, m_exportRect.left - S(10), top + S(30) };
         m_historyRect = { m_sortRect.left - S(10) - S(96), top, m_sortRect.left - S(10), top + S(30) };
+        m_programsRect = { m_historyRect.left - S(10) - S(116), top, m_historyRect.left - S(10), top + S(30) };
     }
     m_searchRect = { rc.right - m - S(240), m_listTitleRect.top, rc.right - m, m_listTitleRect.bottom };
     {
@@ -2172,7 +2176,7 @@ void MainWindow::DrawStatusCard(HDC dc)
         GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &tw);
         SelectObject(dc, old);
         RECT pill{ r.left + pad + head.cx + S(14), r.top + S(15), r.left + pad + head.cx + S(14) + tw.cx + S(30), r.top + S(41) };
-        if (pill.right < m_historyRect.left - S(10))
+        if (pill.right < m_programsRect.left - S(10))
         {
             FillRound(dc, pill, S(26), Blend(kCard, color, 20), Blend(kCard, color, 70));
             RECT dot{ pill.left + S(11), pill.top + S(9), pill.left + S(19), pill.top + S(17) };
@@ -2188,6 +2192,8 @@ void MainWindow::DrawStatusCard(HDC dc)
                   std::wstring(L"Sortierung: ") + kSortNames[m_sortMode], DT_CENTER);
         FillRound(dc, m_historyRect, S(30), kBackground, kCardBorder);
         DrawLabel(dc, m_fontSmall, kTextDim, { m_historyRect.left, m_historyRect.top + S(6), m_historyRect.right, m_historyRect.bottom }, L"Verlauf", DT_CENTER);
+        FillRound(dc, m_programsRect, S(30), kBackground, kAccent);
+        DrawLabel(dc, m_fontSmall, kText, { m_programsRect.left, m_programsRect.top + S(6), m_programsRect.right, m_programsRect.bottom }, L"Programme", DT_CENTER);
         const bool canExport = !m_visible.empty();
         FillRound(dc, m_exportRect, S(30), kBackground, canExport ? kCardBorder : kBackground);
         DrawLabel(dc, m_fontSmall, canExport ? kTextDim : kDisabled,
