@@ -316,6 +316,9 @@
 - Übersicht: Die Meldung nach dem Aufräumen zeigt nur noch die Anzahl der übersprungenen Einträge, mit mehr Abstand zwischen den Textzeilen
 
 [DuncansDriverUpdater.exe]
+## 1.5.0 | 2026-12-09
+- Neu: Programme aktualisieren. Der Knopf „Programme“ zeigt, für welche installierten Programme Microsofts Paketmanager winget eine neuere Version kennt. Du hakst ab, was bleiben soll, und aktualisierst den Rest mit einem Klick. Beim Aktualisieren stimmst du den Lizenzen der Hersteller zu.
+
 ## 1.4.2 | 2026-11-14
 - Geändert: Rechtsklick- und Auswahlmenüs erscheinen jetzt im dunklen Design statt hell.
 ## 1.4.1 | 2026-11-09
