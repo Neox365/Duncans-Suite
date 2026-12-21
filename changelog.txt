@@ -5,6 +5,10 @@
 # (tools\PublishModule.ps1 lädt diese Datei bei jedem Programm-Release hoch).
 
 [DuncansEqualizer.exe]
+## 0.32.0 | 2026-12-21
+- Geändert: „Geräte auswählen“, „Mit Windows starten“ und „Im Hintergrund weiterlaufen“ stehen jetzt im Menü „Optionen“ statt als Leiste unter den Profilen.
+- Entfernt: Bass-Fülle, Lautheit und Dialog in der Klang-Veredelung. Bass verstärken, Sprache klarer und Nachtmodus bleiben als einfache Schalter. Alte Profile laden ohne diese Effekte.
+
 ## 0.31.0 | 2026-12-09
 - Neu: Hörtest (Optionen). Je Ohr werden sechs Töne langsam lauter, du drückst die Leertaste, sobald du sie hörst. Daraus entsteht eine sanfte Kurve für dein Gehör, die im Profil gespeichert wird. Keine medizinische Messung.
 - Neu: Schritte-Modus für Spiele (Optionen). Senkt Explosionen und Dröhnen ab und hebt Schritte, Nachladen und Türen an.
