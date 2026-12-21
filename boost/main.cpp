@@ -767,7 +767,11 @@ void Paint(HDC dc, const RECT& cr) {
     FillRect(dc, &cr, bg);
     DeleteObject(bg);
 
+#ifdef DUNCANS_CONTROL
+    DrawText2(dc, g.fTitle, kText, { S(28), S(18), cr.right - S(28), S(56) }, L"Zocken");  // eingebettet in Duncan's Control
+#else
     DrawText2(dc, g.fTitle, kText, { S(28), S(18), cr.right - S(28), S(56) }, kTitle);
+#endif
     DrawText2(dc, g.fBody, kTextDim, { S(28), S(54), cr.right - S(28), S(78) }, L"Zock-Modus, Overlay und Clips – alles an einem Ort");
 
     // Hero-Karte mit grossem Schalter
