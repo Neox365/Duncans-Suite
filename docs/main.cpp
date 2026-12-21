@@ -54,7 +54,7 @@ static BOOL AppendMenuT(HMENU m, UINT flags, UINT_PTR id, const wchar_t* text)
 }
 
 #ifndef APP_VERSION
-#define APP_VERSION L"0.18.0"   // normalerweise aus CMake (DOCS_VER)
+#define APP_VERSION L"0.19.0"   // normalerweise aus CMake (DOCS_VER)
 #endif
 
 using Microsoft::WRL::ComPtr;

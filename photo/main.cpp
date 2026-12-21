@@ -36,7 +36,7 @@
 #include "../common/AboutCard.h"
 
 #ifndef APP_VERSION
-#define APP_VERSION L"0.8.0"   // normalerweise aus CMake (PHOTO_VER)
+#define APP_VERSION L"0.9.0"   // normalerweise aus CMake (PHOTO_VER)
 #endif
 
 using Microsoft::WRL::ComPtr;
