@@ -44,7 +44,6 @@
 #include "../common/AboutCard.h"
 #include "../common/Lang.h"
 
-#include "Lang_en.inc"
 
 // Menueeintrag mit uebersetztem Text (bei englischer Oberflaeche)
 static BOOL AppendMenuT(HMENU m, UINT flags, UINT_PTR id, const wchar_t* text)
@@ -86,7 +85,7 @@ enum Id {
 };
 constexpr int kMaxTagChips = 23;
 enum MenuId {
-    M_ROOT = 100, M_OPENROOT, M_MOVE, M_RESCAN, M_ABOUT, M_PDFREADER = 105, M_AUTOIMPORT, M_READPDF, M_REMIND, M_EXPORT, M_BACKUP, M_TAXEXPORT, M_HELP, M_LANG,
+    M_ROOT = 100, M_OPENROOT, M_MOVE, M_RESCAN, M_ABOUT, M_PDFREADER = 105, M_AUTOIMPORT, M_READPDF, M_REMIND, M_EXPORT, M_BACKUP, M_TAXEXPORT, M_HELP,
     C_OPEN = 120, C_SHOW, C_STATUS0 = 130, C_EDIT = 140, C_DELETE, C_INCOME, C_EXPENSE, C_TAGS, C_STORNO
 };
 
@@ -2766,7 +2765,6 @@ void App::ShowGearMenu() {
     AppendMenuT(m, MF_STRING | (m_all.empty() ? MF_GRAYED : 0), M_TAXEXPORT, L"Export für den Steuerberater (Jahr wählen) …");
     AppendMenuT(m, MF_STRING, M_BACKUP, L"Sicherung des Rechnungsordners erstellen (ZIP) …");
     AppendMenuT(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuT(m, MF_STRING, M_LANG, lang::CurrentMode() == lang::Mode::German ? L"Sprache: Deutsch" : lang::CurrentMode() == lang::Mode::English ? L"Sprache: Englisch" : L"Sprache: automatisch");
     AppendMenuT(m, MF_STRING, M_HELP, L"Hilfe und Kurzanleitung\tF1");
     AppendMenuT(m, MF_STRING, M_ABOUT, L"Über Oggys Docs-Files");
     POINT pt{(LONG)rcTop.right - (LONG)(16 * k), (LONG)rcTop.bottom};
@@ -2790,10 +2788,6 @@ void App::ShowGearMenu() {
         case M_BACKUP: ExportBackup(); break;
         case M_ABOUT: aboutcard::Open(m_about, m_hwnd); break;
         case M_HELP: aboutcard::Open(m_help, m_hwnd); break;
-        case M_LANG:   // automatisch -> Deutsch -> Englisch -> automatisch
-            lang::SetMode(lang::CurrentMode() == lang::Mode::Auto ? lang::Mode::German : lang::CurrentMode() == lang::Mode::German ? lang::Mode::English : lang::Mode::Auto);
-            Invalidate();
-            break;
     }
     Invalidate();
 }
@@ -3323,7 +3317,6 @@ int RunRemind(HINSTANCE hi) {
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    lang::Add(kDocsEn);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     // Dunkle Kontextmenues (undokumentiert: uxtheme-Ordinal 135 = SetPreferredAppMode, 136 = FlushMenuThemes)
     if (HMODULE ux = LoadLibraryW(L"uxtheme.dll")) {
