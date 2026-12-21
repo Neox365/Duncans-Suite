@@ -197,6 +197,10 @@
 
 
 [DuncansTidy.exe]
+## 2.0.0 | 2026-12-21
+- Neu: Tidy ist jetzt nur noch Deutsch (Sprachauswahl entfernt) und aufgeräumter: Downloads, Temp, System und Browser stehen als Reiter unter „Aufräumen“, die Übersicht hat kompaktere Kacheln und eine Speicherplatz-Karte.
+- Entfernt: die Arbeitsspeicher-Seite und die doppelte Ultra-Einstellung in den Einstellungen (Ultra schaltest du über „Standard / Ultra“).
+- Fix: Abgeschnittene Texte in Einstellungen, Übersicht und Listen sowie die überlappende Seitenleiste.
 ## 1.9.0 | 2026-11-12
 - Neu: „Diagnose kopieren“ in den Einstellungen (ganz unten). Ein Klick auf „Kopieren“ legt Programm, Version, Windows-Version, Sprache und Skalierung in die Zwischenablage, damit sich Probleme besser melden lassen. Es enthält keine Pfade, Dateien oder persönlichen Daten und wird nirgends automatisch gesendet. Übersetzt in alle acht Sprachen des Programms.
 ## 1.8.9 | 2026-11-10
