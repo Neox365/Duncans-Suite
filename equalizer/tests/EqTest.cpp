@@ -141,7 +141,7 @@ int main()
             CHECK(i2.find("ratio=4") != std::string::npos && i2.find("harm=1") != std::string::npos);        // beides zusammen
             CHECK(ClampHarm(-1) == 0 && ClampHarm(3) == 3 && ClampHarm(4) == 0 && std::wstring(HarmName(2)) == L"normal");
             Settings p0; p0.harm = 0; Settings p3; p3.harm = 3; CHECK(PreampDb(p3) == PreampDb(p0) - 3);
-            Settings hs; hs.enabled = true; hs.harm = 3; const std::wstring hf = L"eqharm.tmp"; Settings hl; CHECK(SaveSettings(hs, hf) && LoadSettings(hl, hf) && hl.harm == 3); DeleteFileW(hf.c_str());
+            Settings hs; hs.enabled = true; hs.harm = 3; const std::wstring hf = L"eqharm.tmp"; Settings hl; CHECK(SaveSettings(hs, hf) && LoadSettings(hl, hf) && hl.harm == 0);   // alter Schluessel wird ignoriert (Bass-Fuelle gibt es nicht mehr) DeleteFileW(hf.c_str());
         }
         {   // Veredelungen: Lautheit, Dialog, Breite, Tiefen-Schutz, Hoehen-Glanz
             Settings v; v.enabled = true; v.loud = 2;
@@ -164,17 +164,17 @@ int main()
             CHECK(ClampLevel(-1) == 0 && ClampLevel(3) == 3 && ClampLevel(4) == 0);
             Settings pk; pk.loud = 3; pk.dialog = 3; pk.width = 2; CHECK(PreampDb(pk) == -(5 + 3 + 2));
             Settings sv; sv.enabled = true; sv.air = 1; sv.loud = 2; sv.dialog = 3; sv.width = 3; sv.subsonic = true; const std::wstring vf = L"eqveredel.tmp"; Settings vl;
-            CHECK(SaveSettings(sv, vf) && LoadSettings(vl, vf) && vl.air == 1 && vl.loud == 2 && vl.dialog == 3 && vl.width == 3 && vl.subsonic); DeleteFileW(vf.c_str());
+            CHECK(SaveSettings(sv, vf) && LoadSettings(vl, vf) && vl.air == 1 && vl.loud == 0 && vl.dialog == 0 && vl.width == 3 && vl.subsonic); DeleteFileW(vf.c_str());
         }
         {   // Profil-Vorlagen
             CHECK(TemplateCount() == 4 && std::wstring(TemplateName(0)) == L"Film" && std::wstring(TemplateName(3)) == L"Nacht");
             Settings s; s.enabled = true; s.bass = true; s.voice = true; s.cross = 3; s.width = 2; s.balance = -4; s.extra = { "Preamp: -3 dB" };
             ApplyTemplate(s, 0);
-            CHECK(s.comp == 1 && s.dialog == 2 && !s.bass && !s.voice && s.cross == 0 && s.width == 0);              // alles zurueckgesetzt, Film gesetzt
+            CHECK(s.comp == 1 && s.dialog == 0 && !s.bass && !s.voice && s.cross == 0 && s.width == 0);              // alles zurueckgesetzt, Film gesetzt
             CHECK(s.balance == -4 && s.extra.size() == 1 && s.enabled);                                              // Korrektur und Balance bleiben
             bool anyGain = false; for (int b = 0; b < kBands; ++b) if (s.gains[b] != 0) anyGain = true; CHECK(anyGain);   // Film-Voreinstellung
-            ApplyTemplate(s, 3); CHECK(s.night && s.comp == 2 && s.subsonic && s.loud == 1 && s.dialog == 0);
-            ApplyTemplate(s, 1); CHECK(s.harm == 1 && !s.night && !s.subsonic);
+            ApplyTemplate(s, 3); CHECK(s.night && s.comp == 2 && s.subsonic && s.loud == 0 && s.dialog == 0);
+            ApplyTemplate(s, 1); CHECK(s.harm == 0 && !s.night && !s.subsonic);
             ApplyTemplate(s, 2); CHECK(s.width == 1 && s.harm == 0);
             const std::vector<std::wstring> fa = TemplateApps(0), ma = TemplateApps(1);
             CHECK(!fa.empty() && !ma.empty() && fa.size() <= kMaxProfileApps && ma.size() <= kMaxProfileApps && TemplateApps(3).empty());
