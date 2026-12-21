@@ -252,8 +252,14 @@ static void ScanAllAsync(HWND h) {
     if (g_scanning.exchange(true)) return;
     Bg([h] {
         CatStat local[CAT_N];
-        std::unordered_map<std::wstring, unsigned long long> sizes;
-        for (int c = 0; c < CAT_N; ++c) local[c] = ScanCategory(c, &sizes);
+        std::unordered_map<std::wstring, unsigned long long> sizes, part[CAT_N];
+        {   // die vier Kategorien gleichzeitig scannen (jede in einem eigenen Thread, eigene Groessen-Tabelle)
+            std::vector<std::thread> th;
+            for (int c = 1; c < CAT_N; ++c) th.emplace_back([&, c] { local[c] = ScanCategory(c, &part[c]); });
+            local[0] = ScanCategory(0, &part[0]);
+            for (auto& t : th) t.join();
+            for (int c = 0; c < CAT_N; ++c) sizes.merge(part[c]);
+        }
         {   // Laufwerke fuer die Uebersicht: Anzahl und freier Speicher
             unsigned long long fr = 0, tt = 0;
             int n = 0;
@@ -269,7 +275,6 @@ static void ScanAllAsync(HWND h) {
             g_ovDrives = n;
             g_ovFree = fr;
             g_ovTotal = tt;
-            g_ovProgs = (int)ReadInstalled(false).size();
         }
         {
             std::lock_guard<std::mutex> lk(g_statMx);
