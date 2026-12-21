@@ -31,7 +31,6 @@ using std::min;
 #include "../common/Gfx.h"
 #include "../common/AboutCardGdi.h"
 #include "../common/Lang.h"
-#include "Lang_en.inc"
 
 #ifndef APP_VERSION
 #define APP_VERSION L"1.9.1"   // normalerweise aus CMake (PROJECT_VERSION)
@@ -3378,7 +3377,6 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     darkmenus::Enable();
-    lang::Add(kPdfEn);
     g.inst = inst;
     PdfDocument::SetFormRedrawHook(&FormRedrawHook);
     Gdiplus::GdiplusStartupInput gsi;

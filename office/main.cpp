@@ -38,7 +38,6 @@
 #include "../common/ThemedBox.h"
 #include "../common/AboutCardGdi.h"
 #include "../common/Lang.h"
-#include "Lang_en.inc"
 
 #ifndef APP_VERSION
 #define APP_VERSION L"0.9.1"
@@ -3385,7 +3384,6 @@ LRESULT App::SpellHandle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
 {
     darkmenus::Enable();
-    lang::Add(kOfficeEn);
     std::wstring open;
     int argc = 0;
     if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
