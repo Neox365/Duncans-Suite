@@ -943,6 +943,8 @@ void LayoutFx() {
 // Profil-Optionen: Binden, Klang, Teilen, AutoEq und Loeschen in einem Menue unter dem Knopf "Optionen"
 bool SoundActive() { return g.cfg.balance != 0 || g.cfg.mono || g.cfg.delay != 0 || g.cfg.micMode != 0 || !g.cfg.irPath.empty(); }
 
+void Activate(int id);
+
 void OptionsMenu() {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, 1, L"Binden …");
@@ -959,6 +961,10 @@ void OptionsMenu() {
     AppendMenuW(menu, MF_STRING | (g.cfg.subsonic ? MF_CHECKED : 0), 6, L"Tiefen-Schutzfilter (alles unter 30 Hz weg)");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (g.profiles.size() <= 1 ? MF_GRAYED : 0), 5, L"Profil löschen …");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 13, L"Geräte auswählen (Equalizer APO) …");
+    AppendMenuW(menu, MF_STRING | (g.autostartOn ? MF_CHECKED : 0), 14, L"Mit Windows starten");
+    AppendMenuW(menu, MF_STRING | (g.cfg.keepRunning ? MF_CHECKED : 0), 15, L"Im Hintergrund weiterlaufen (Infobereich)");
     POINT pt{ g.btnOptions.right, g.btnOptions.bottom };
     ClientToScreen(g.hwnd, &pt);
     const int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_TOPALIGN | TPM_RIGHTALIGN, pt.x, pt.y, 0, g.hwnd, nullptr);
@@ -974,6 +980,9 @@ void OptionsMenu() {
     else if (cmd == 12) BlindTestRun();
     else if (cmd == 10) { std::memset(g.cfg.hear, 0, sizeof(g.cfg.hear)); Changed(); SetStatus(L"Hörtest-Kurve entfernt", kGreen); }
     else if (cmd == 6) { g.cfg.subsonic = !g.cfg.subsonic; Changed(); }
+    else if (cmd == 13) Activate(H_CONFIGURATOR);
+    else if (cmd == 14) Activate(H_AUTOSTART);
+    else if (cmd == 15) Activate(H_KEEP);
     else if (cmd == 5) {
         const std::wstring q = L"Profil „" + g.profiles[static_cast<size_t>(g.active)].name + L"“ wirklich löschen?";
         if (MessageBoxW(g.hwnd, q.c_str(), L"Profil löschen", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) { g.delArmed = true; DeleteProfile(); Layout(); }
@@ -1131,18 +1140,15 @@ void Layout() {
     g.profNew = canNew ? RECT{ px, row1, px + S(78), row1 + h1 } : RECT{};
     g.nameRect = { ix, row1, ir, row1 + h1 };
     y = g.profCard.bottom + S(14);
-    const int cw = TextWidth(dc, g.fBold, L"Geräte auswählen") + S(36);
-    g.confBtn = { m, y, m + cw, y + S(36) };
-    const std::wstring autoLabel = std::wstring(L"Mit Windows starten: ") + (g.autostartOn ? L"an" : L"aus");
-    const std::wstring keepLabel = std::wstring(L"Im Hintergrund: ") + (g.cfg.keepRunning ? L"an" : L"aus");
-    g.btnAuto = { g.confBtn.right + S(10), y, g.confBtn.right + S(10) + TextWidth(dc, g.fBold, autoLabel) + S(28), y + S(36) };
-    g.btnKeep = { g.btnAuto.right + S(10), y, g.btnAuto.right + S(10) + TextWidth(dc, g.fBold, keepLabel) + S(28), y + S(36) };
+    // Geraeteauswahl, Autostart und Hintergrund liegen im Menue "Optionen" (keine Fussleiste mehr)
+    g.confBtn = g.btnAuto = g.btnKeep = RECT{};
+    const int leftBottom = y - S(14);   // Unterkante der linken Spalte
     ReleaseDC(g.hwnd, dc);
     if (wide && !g.installDir.empty() && g.profCard.bottom > 0) {   // rechte Spalte: Auto-Lautstaerke, Kompressor und Programme, bis zur Unterkante der linken Spalte
         const int x0 = R + S(2), x1 = cr.right - m;
         g.autoCard = { x0, g.hero.top, x1, g.hero.top + S(72) };
         g.fxCard = { x0, g.autoCard.bottom + S(12), x1, g.autoCard.bottom + S(12) + S(338) };
-        g.mix = { x0, g.fxCard.bottom + S(14), x1, g.confBtn.bottom };
+        g.mix = { x0, g.fxCard.bottom + S(14), x1, leftBottom };
     } else g.mix = RECT{};
     {   // Reiter "Equalizer" | "Raumklang" oben rechts neben dem Titel und die Seite "Raumklang"
         HDC tdc = GetDC(g.hwnd);
@@ -1523,16 +1529,6 @@ void Paint(HDC dc, const RECT& cr) {
             const bool hot = g.hover == H_OPTIONS, active = SoundActive();
             FillRound(dc, g.btnOptions, S(12), active ? Blend(kCard, kEq, 22) : (hot ? kCardHover : Blend(kCard, kBackground, 25)), active ? kEq : (hot ? kBorderHot : kBorder));
             DrawText2(dc, g.fBold, kText, g.btnOptions, L"Optionen ▾", DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-        DrawButton(dc, g.confBtn, L"Geräte auswählen", false, g.hover == H_CONFIGURATOR, g.press == H_CONFIGURATOR && g.hover == H_CONFIGURATOR);
-        {
-            auto pill = [&](const RECT& r, const std::wstring& t, bool on2, int id) {
-                const bool hot = g.hover == id;
-                FillRound(dc, r, S(12), on2 ? Blend(kCard, kEq, 22) : (hot ? kCardHover : Blend(kCard, kBackground, 25)), on2 ? kEq : (hot ? kBorderHot : kBorder));
-                DrawText2(dc, g.fBold, on2 || hot ? kText : kTextDim, r, t, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            };
-            pill(g.btnAuto, std::wstring(L"Mit Windows starten: ") + (g.autostartOn ? L"an" : L"aus"), g.autostartOn, H_AUTOSTART);
-            pill(g.btnKeep, std::wstring(L"Im Hintergrund: ") + (g.cfg.keepRunning ? L"an" : L"aus"), g.cfg.keepRunning, H_KEEP);
         }
         }
         DrawTabs(dc);
