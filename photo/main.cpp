@@ -188,6 +188,9 @@ inline float W(const D2D1_RECT_F& r) { return r.right - r.left; }
 inline float H(const D2D1_RECT_F& r) { return r.bottom - r.top; }
 inline D2D1_RECT_F Inset(D2D1_RECT_F r, float d) { return {r.left + d, r.top + d, r.right - d, r.bottom - d}; }
 
+// "1 Bild" / "5 Bilder"
+std::wstring BilderText(unsigned long long n) { return std::to_wstring(n) + (n == 1 ? L" Bild" : L" Bilder"); }
+
 std::wstring FormatSize(ULONGLONG b) {
     wchar_t buf[48];
     if (b < 1024) swprintf_s(buf, L"%llu B", b);
@@ -805,7 +808,7 @@ void App::Layout() {
     {
         const float by = rcGridBar.top + 9 * k, bh2 = 28 * k, right = rcGridBar.right - 12 * k, gap = 8 * k;
         const float avail = W(rcGridBar) - 24 * k;
-        const float zoomW = std::clamp(avail * 0.27f, 96 * k, 170 * k), dirW = 30 * k, sortW = avail > 520 * k ? 124 * k : 98 * k;
+        const float zoomW = std::clamp(avail * 0.27f, 96 * k, 170 * k), dirW = 30 * k, sortW = avail > 520 * k ? 160 * k : 120 * k;
         rcZoom = {right - zoomW, by, right, by + bh2};
         rcDir = {rcZoom.left - gap - dirW, by, rcZoom.left - gap, by + bh2};
         rcSort = {rcDir.left - 6 * k - sortW, by, rcDir.left - 6 * k, by + bh2};
@@ -1157,7 +1160,7 @@ void App::DrawDetails() {
             ULONGLONG total = 0;
             for (auto& it : m_items)
                 if (it.selected) total += it.size;
-            row(L"Auswahl", std::to_wstring(SelCount()) + L" Bilder (" + FormatSize(total) + L")", Theme::Accent);
+            row(L"Auswahl", BilderText(SelCount()) + L" (" + FormatSize(total) + L")", Theme::Accent);
         }
         row(L"Name", m_items[m_sel].name);
         wchar_t res[64];
@@ -1239,7 +1242,7 @@ void App::DrawStatus() {
         swprintf_s(buf, L"%d von %llu ausgewählt   ·   %llu Thumbnails geladen", sc, (unsigned long long)m_items.size(),
                    (unsigned long long)m_loaded);
     else
-        swprintf_s(buf, L"%llu Bilder   ·   %llu Thumbnails geladen", (unsigned long long)m_items.size(),
+        swprintf_s(buf, L"%s   ·   %llu Thumbnails geladen", BilderText(m_items.size()).c_str(),
                    (unsigned long long)m_loaded);
     D2D1_RECT_F r{rcStatus.right * 0.6f, rcStatus.top, rcStatus.right - 12 * k, rcStatus.bottom};
     Txt(buf, r, fRight.Get(), Theme::TextDim);
@@ -1566,7 +1569,7 @@ bool App::Visible(const Item& it) const {
 }
 
 std::wstring App::FolderStatus() const {
-    std::wstring s = m_folder + L"  ·  " + std::to_wstring(m_items.size()) + L" Bilder";
+    std::wstring s = m_folder + L"  ·  " + BilderText(m_items.size());
     if (m_dupMode) s += L"  ·  Duplikatansicht (Esc beendet)";
     else if (m_gpsOnly) s += L"  ·  nur mit Standortdaten (" + std::to_wstring(m_hidden.size()) + L" ausgeblendet)";
     if (m_minRating > 0 && !m_dupMode) s += L"  ·  ab " + std::to_wstring(m_minRating) + L" Sternen (" + std::to_wstring(m_hidden.size()) + L" ausgeblendet)";
@@ -1917,7 +1920,7 @@ void App::SelectRange(int a, int b, bool add) {
 void App::SelectAll() {
     for (auto& it : m_items) it.selected = true;
     if (m_sel < 0 && !m_items.empty()) { m_anchor = 0; Focus(0); }
-    SetStatus(std::to_wstring(m_items.size()) + L" Bilder ausgewählt");
+    SetStatus(BilderText(m_items.size()) + L" ausgewählt");
     Invalidate();
 }
 
