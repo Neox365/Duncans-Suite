@@ -647,10 +647,7 @@ bool LoadSettings(Settings& s, const std::wstring& path)
         else if (key == "voice") s.voice = val == "1";
         else if (key == "night") s.night = val == "1";
         else if (key == "comp") s.comp = ClampComp(std::atoi(val.c_str()));
-        else if (key == "harm") s.harm = ClampHarm(std::atoi(val.c_str()));
         else if (key == "air") s.air = ClampLevel(std::atoi(val.c_str()));
-        else if (key == "loud") s.loud = ClampLevel(std::atoi(val.c_str()));
-        else if (key == "dialog") s.dialog = ClampLevel(std::atoi(val.c_str()));
         else if (key == "width") s.width = ClampLevel(std::atoi(val.c_str()));
         else if (key == "steps") s.steps = val == "1";
         else if (key == "hear") ParseHear(val, s);
@@ -938,10 +935,10 @@ void ApplyTemplate(Settings& s, int i)
     };
     switch (i)
     {
-    case 0: preset(L"Film"); s.comp = 1; s.dialog = 2; break;
-    case 1: preset(L"Musik"); s.harm = 1; break;
+    case 0: preset(L"Film"); s.comp = 1; break;
+    case 1: preset(L"Musik"); break;
     case 2: preset(L"Spiele"); s.width = 1; break;
-    default: s.night = true; s.comp = 2; s.subsonic = true; s.loud = 1; break;
+    default: s.night = true; s.comp = 2; s.subsonic = true; break;
     }
 }
 std::vector<std::wstring> TemplateApps(int i)
@@ -1132,10 +1129,7 @@ bool ParseProfiles(const std::string& data, std::vector<Profile>& list, int& act
         else if (key == "voice") p.s.voice = val == "1";
         else if (key == "night") p.s.night = val == "1";
         else if (key == "comp") p.s.comp = ClampComp(std::atoi(val.c_str()));
-        else if (key == "harm") p.s.harm = ClampHarm(std::atoi(val.c_str()));
         else if (key == "air") p.s.air = ClampLevel(std::atoi(val.c_str()));
-        else if (key == "loud") p.s.loud = ClampLevel(std::atoi(val.c_str()));
-        else if (key == "dialog") p.s.dialog = ClampLevel(std::atoi(val.c_str()));
         else if (key == "width") p.s.width = ClampLevel(std::atoi(val.c_str()));
         else if (key == "steps") p.s.steps = val == "1";
         else if (key == "hear") ParseHear(val, p.s);
