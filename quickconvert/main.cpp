@@ -28,17 +28,17 @@
 
 namespace {
 
-// ---- Farben (Catppuccin Mocha auf #1E1E2E) ----
-constexpr COLORREF kBg = RGB(0x1E, 0x1E, 0x2E);
-constexpr COLORREF kCtrl = RGB(0x2D, 0x2D, 0x3D);
-constexpr COLORREF kRow = RGB(0x31, 0x32, 0x44);
-constexpr COLORREF kText = RGB(0xCD, 0xD6, 0xF4);
-constexpr COLORREF kDim = RGB(0xA6, 0xAD, 0xC8);
-constexpr COLORREF kOverlay = RGB(0x6C, 0x70, 0x86);
-constexpr COLORREF kAccent = RGB(0x89, 0xB4, 0xFA);
-constexpr COLORREF kGreen = RGB(0xA6, 0xE3, 0xA1);
-constexpr COLORREF kRed = RGB(0xF3, 0x8B, 0xA8);
-constexpr COLORREF kOnAccent = RGB(0x1E, 0x1E, 0x2E);
+// ---- Farben: gemeinsame Palette der Suite (common/Theme.h) ----
+constexpr COLORREF kBg = theme::kBackground;
+constexpr COLORREF kCtrl = theme::kCardRaised;
+constexpr COLORREF kRow = theme::kCardHover;
+constexpr COLORREF kText = theme::kText;
+constexpr COLORREF kDim = theme::kTextDim;
+constexpr COLORREF kOverlay = theme::kBorderHover;
+constexpr COLORREF kAccent = theme::kAccent;
+constexpr COLORREF kGreen = theme::kGreen;
+constexpr COLORREF kRed = theme::kRed;
+constexpr COLORREF kOnAccent = theme::kBackground;
 
 enum : int {
     IDC_ADD = 100, IDC_OUT = 101, IDC_CLEAR = 102, IDC_GO = 103, IDC_OPEN = 104,

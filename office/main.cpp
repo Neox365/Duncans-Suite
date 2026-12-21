@@ -45,15 +45,15 @@
 
 namespace {
 
-// Farbschema: dunkles Flat-Design
-constexpr COLORREF kBg = RGB(0x1E, 0x1E, 0x2E);
-constexpr COLORREF kPanel = RGB(0x2D, 0x2D, 0x3D);
-constexpr COLORREF kText = RGB(0xE0, 0xE0, 0xE0);
-constexpr COLORREF kAccent = RGB(0x72, 0x89, 0xDA);
-constexpr COLORREF kDim = RGB(0x9A, 0x9A, 0xB2);
-constexpr COLORREF kLine = RGB(0x40, 0x40, 0x58);
-constexpr COLORREF kHover = RGB(0x3B, 0x3B, 0x52);
-constexpr COLORREF kError = RGB(0xF2, 0x8B, 0x82);
+// Farbschema: gemeinsame Palette der Suite (common/Theme.h)
+constexpr COLORREF kBg = theme::kBackground;
+constexpr COLORREF kPanel = theme::kCardRaised;
+constexpr COLORREF kText = theme::kText;
+constexpr COLORREF kAccent = theme::kAccent;
+constexpr COLORREF kDim = theme::kTextDim;
+constexpr COLORREF kLine = theme::kBorder;
+constexpr COLORREF kHover = theme::kCardHover;
+constexpr COLORREF kError = theme::kRed;
 constexpr COLORREF kPaper = RGB(0xF7, 0xF7, 0xFA);       // Seite im Writer (damit gespeicherter Text auch in anderen Programmen lesbar bleibt)
 constexpr COLORREF kPaperText = RGB(0x1E, 0x1E, 0x28);
 
