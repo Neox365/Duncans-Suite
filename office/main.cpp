@@ -40,7 +40,7 @@
 #include "../common/Lang.h"
 
 #ifndef APP_VERSION
-#define APP_VERSION L"0.9.1"
+#define APP_VERSION L"0.10.0"
 #endif
 
 namespace {

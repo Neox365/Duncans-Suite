@@ -368,6 +368,9 @@
 - Erste Version: liest alle Geräte aus, erkennt Treiber-Updates und installiert sie.
 
 [DuncansPdf.exe]
+## 1.9.2 | 2026-12-21
+- Entfernt: Sprachumschaltung (Deutsch/Englisch). Das Programm ist nur noch deutsch.
+
 ## 1.9.1 | 2026-11-14
 - Geändert: Rechtsklick- und Auswahlmenüs erscheinen jetzt im dunklen Design statt hell.
 ## 1.9.0 | 2026-11-13
@@ -466,6 +469,10 @@
 - Erste Version: Telemetrie, Startmenü-Suche und Tracking abschalten, mit Wiederherstellungspunkt und Sicherung.
 
 [DuncansPhotoCommander.exe]
+## 0.9.0 | 2026-12-21
+- Entfernt: „Karte gestalten“ (Grußkarte, Collage, Einladung) samt Knopf und Stapel-Menüeintrag.
+- Behoben: Der Sortierknopf wird nicht mehr abgeschnitten, und die Anzeige heißt „1 Bild“ statt „1 Bilder“.
+
 ## 0.8.0 | 2026-11-24
 - Neu: Kamera-RAW-Fotos (CR2, CR3, NEF, ARW, DNG, ORF, RW2, RAF und weitere) erscheinen im Ordner und im Betrachter, mit Vorschau und EXIF-Angaben. Windows liest RAW nur mit der kostenlosen „Raw-Bilderweiterung“ von Microsoft (Microsoft Store). Fehlt sie, zeigt die Statuszeile einen Hinweis. RAW-Fotos lassen sich nur ansehen, Bearbeiten und Speichern gibt es dafür noch nicht.
 - Neu: Beim Bild bearbeiten gibt es zwei neue Regler. „Wärme“ macht das Bild wärmer (gelblich) oder kühler (bläulich), „Schärfe“ macht Kanten klarer. Beide wirken in der Vorschau sofort und beim Speichern auf das volle Bild, das Original bleibt wie bisher unverändert, wenn du als Kopie speicherst.
@@ -521,6 +528,9 @@
 - Neues Programm: Ordnerbaum, schnelle Vorschaubilder, EXIF-/GPS-Cleaner, Stapelverarbeitung, Bildbetrachter mit Zoom und Zuschneiden.
 
 [OggysDocsFiles.exe]
+## 0.19.0 | 2026-12-21
+- Entfernt: Sprachumschaltung (Deutsch/Englisch). Das Programm ist nur noch deutsch.
+
 ## 0.18.0 | 2026-11-13
 - Neu: Englisch. Die Oberfläche (Menüs, Dialoge, Hinweise, Hilfe und Über-Karte) gibt es jetzt auch auf Englisch. Das Programm folgt der Windows-Sprache: bei Deutsch bleibt alles wie gewohnt, bei jeder anderen Sprache erscheint Englisch. Im Zahnrad-Menü schaltet „Sprache: …“ von Hand um (automatisch, Deutsch, Englisch); die Wahl gilt für alle Programme der Suite, die Englisch können.
 - Hinweis: Rechnungs-PDFs, E-Rechnungsdaten, Beträge und Datumsformat bleiben deutsch (deutsches Steuerrecht). Namen, Dateinamen und eigene Eingaben werden nie übersetzt.
@@ -660,6 +670,9 @@
 - Automatische Sperre nach 5 Minuten Inaktivität (abschaltbar), Master-Passwort änderbar, Bremse bei falschen Eingaben.
 
 [DuncansQuickConvert.exe]
+## 0.5.1 | 2026-12-21
+- Geändert: QuickConvert nutzt die gemeinsame Farbpalette der Suite.
+
 ## 0.5.0 | 2026-12-06
 - Neu: PDF-Seiten als Bilder. PDF-Dateien lassen sich jetzt hinzufügen; jede Seite wird als Bild in dem gewählten Format gespeichert (PNG, JPG, WEBP, BMP, HEIC, GIF, TIFF), mit 200 dpi (A4 etwa 1654 × 2339 Pixel, längste Kante höchstens 8000 Pixel). Die Dateien heißen „Name - Seite 1.png“, „Name - Seite 2.png“ und so weiter, bei nur einer Seite einfach „Name.png“. Die Bildgröße und Größenlimit gelten auch hier. Passwortgeschützte PDF-Dateien meldet das Programm; wird abgebrochen oder schlägt eine Seite fehl, bleibt keine halbe Seitenfolge zurück. Das Gegenstück „Bilder zu PDF“ gibt es seit 0.3.2.
 - Neu: SVG als Eingabe. Vektorgrafiken (Logos, Symbole, Zeichnungen) werden mit Direct2D gezeichnet und lassen sich in alle Bildformate umwandeln. Ohne Bildgröße wird die längste Kante auf mindestens 1024 Pixel gezogen (Vektoren werden dabei nicht unscharf), mit einer Bildgröße genau auf diesen Wert. Transparenz bleibt in PNG, WEBP, GIF und TIFF erhalten. SVG braucht Windows 10 ab Version 1703.
@@ -697,6 +710,10 @@
 - Stapelverarbeitung: mehrere Dateien laufen parallel in Hintergrund-Threads, das Fenster bleibt bedienbar; Abbrechen jederzeit. Vorhandene Dateien werden nie überschrieben.
 
 [DuncansOffice.exe]
+## 0.10.0 | 2026-12-21
+- Geändert: Office nutzt die gemeinsame Farbpalette der Suite.
+- Entfernt: Sprachumschaltung (Deutsch/Englisch). Das Programm ist nur noch deutsch.
+
 ## 0.9.1 | 2026-11-14
 - Geändert: Rechtsklick- und Auswahlmenüs erscheinen jetzt im dunklen Design statt hell.
 ## 0.9.0 | 2026-11-13
@@ -753,6 +770,9 @@
 - Sheets: Tabelle A–Z × 1–100 mit Formelzeile und den Funktionen SUMME, MITTELWERT, MIN, MAX und ANZAHL; Öffnen und Speichern als .csv.
 
 [DuncansControl.exe]
+## 0.1.1 | 2026-12-21
+- Behoben: Die eingebettete Seite heißt „Zocken“ statt „Duncan's Boost“.
+
 ## 0.1.0 | 2026-12-09
 - Neu: Duncan's Control vereint Boost und Privacy Shield in einem Fenster: Übersicht mit Zock-Modus, Live-Werten und Datenschutz-Stand, dazu die Seiten Zocken und Privatsphäre. Deine bisherigen Einstellungen gelten weiter.
 

@@ -33,7 +33,7 @@ using std::min;
 #include "../common/Lang.h"
 
 #ifndef APP_VERSION
-#define APP_VERSION L"1.9.1"   // normalerweise aus CMake (PROJECT_VERSION)
+#define APP_VERSION L"1.9.2"   // normalerweise aus CMake (PROJECT_VERSION)
 #endif
 
 #ifdef _MSC_VER
