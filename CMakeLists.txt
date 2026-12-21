@@ -144,8 +144,6 @@ add_executable(DuncansPhotoCommander WIN32
     photo/main.cpp
     photo/ImageOps.cpp
     photo/ThumbnailLoader.cpp
-    photo/Card.cpp
-    photo/CardDesigner.cpp
     resources/photo.rc
 )
 target_compile_definitions(DuncansPhotoCommander PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00
