@@ -30,13 +30,10 @@ VersionInfoProductName=Duncan's Tidy Setup
 
 [Languages]
 Name: "german"; MessagesFile: "compiler:Languages\German.isl"
-Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "autoclean"; Description: "Downloads-Ordner alle 30 Tage automatisch aufräumen (alles landet erst im Papierkorb)"; GroupDescription: "Optionen:"; Languages: german
-Name: "autoclean"; Description: "Tidy the Downloads folder automatically every 30 days (everything goes to the Recycle Bin first)"; GroupDescription: "Options:"; Languages: english
-Name: "desktopicon"; Description: "Verknüpfung auf dem Desktop erstellen"; GroupDescription: "Optionen:"; Flags: unchecked; Languages: german
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Options:"; Flags: unchecked; Languages: english
+Name: "autoclean"; Description: "Downloads-Ordner alle 30 Tage automatisch aufräumen (alles landet erst im Papierkorb)"; GroupDescription: "Optionen:"
+Name: "desktopicon"; Description: "Verknüpfung auf dem Desktop erstellen"; GroupDescription: "Optionen:"; Flags: unchecked
 
 [Files]
 Source: "..\release\DuncansTidy.exe"; DestDir: "{app}"; Flags: ignoreversion
