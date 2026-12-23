@@ -211,6 +211,13 @@
 
 
 [DuncansTidy.exe]
+## 2.0.3 | 2026-12-23
+- Fix: „Beenden“ während einer Bereinigung hält sauber an: Die aktuelle Datei wird noch fertig, ein dafür beendeter Explorer startet wieder, dann schließt sich Tidy.
+- Fix: „Analyse läuft …“ bleibt nach einem Fehler nicht mehr stehen.
+- Fix: Rückfragen sind nie höher als der Bildschirm. Lange Texte lassen sich scrollen, „Ja“ und „Nein“ bleiben sichtbar.
+- Fix: Nach einem Wechsel zwischen Standard und Ultra während der Analyse stimmen die Zahlen wieder.
+- Fix: Die Schnell-Reinigung zählt bei „Freigeräumt“ mit, und verknüpfte Ordner zählen nicht mehr mit der Größe ihres Ziels.
+- Geändert: „Optimieren“ im Ultra-Modus öffnet die Rückfrage deutlich schneller.
 ## 2.0.2 | 2026-12-23
 - Fix: „Deinstallieren“ auf der Seite Programme startet wieder das Deinstallationsprogramm. Bisher kam oft „konnte nicht gestartet werden“.
 - Fix: Das automatische Aufräumen fragt jetzt wirklich vorher und nennt Anzahl und Größe. „Nein“ löscht nichts und fragt erst nach dem eingestellten Intervall wieder.
