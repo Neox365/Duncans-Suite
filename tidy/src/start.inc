@@ -196,7 +196,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     if (__argc == 1 || (__argc == 2 && trayStart)) {  // Doppelklick (oder Start mit Windows = --tray): Fenster
         wchar_t self[MAX_PATH];
         GetModuleFileNameW(nullptr, self, MAX_PATH);
-        DeleteFileW((std::wstring(self) + L".old").c_str());  // Rest eines frueheren Updates
+        DeleteFileW((std::wstring(self) + L".old").c_str());  // Rest aus der Zeit, als Tidy sich noch selbst aktualisierte
         if (!trayStart && OfferInstall()) return 0;           // nicht installiert: anbieten, sich selbst einzurichten
         return RunWindow(inst, trayStart);
     }
@@ -246,100 +246,3 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     if (autoMode && !permanent && ok > 0) AskEmptyRecycleBin(nullptr);
     return failed ? 2 : 0;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

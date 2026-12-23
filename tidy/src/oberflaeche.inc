@@ -6,7 +6,7 @@ static COLORREF kBg, kSide, kPanel, kCard, kCardHot, kText, kSub, kMuted, kStron
                 kGood, kWarn, kBad;
 static const COLORREF kHdrSub = RGB(214, 220, 255);  // Untertitel auf dem Farbverlauf der Kopfzeile (in beiden Designs hell)
 static bool g_dark = true;
-constexpr int ID_CLEAN = 101, ID_EXIT = 102, ID_TOGGLE = 103, ID_UPDATE = 106, ID_PROTECT = 107, ID_ADMIN = 110, ID_NAV0 = 200, ID_MORE = 190;  // ID_MORE: Eintrag "Mehr" in der Seitenleiste, klappt Laufwerke bis Programme auf
+constexpr int ID_CLEAN = 101, ID_EXIT = 102, ID_TOGGLE = 103, ID_PROTECT = 107, ID_ADMIN = 110, ID_NAV0 = 200, ID_MORE = 190;  // ID_MORE: Eintrag "Mehr" in der Seitenleiste, klappt Laufwerke bis Programme auf
 // Alle Masse unten sind "logische" Einheiten (96 DPI); g_ui rechnet sie auf die Bildschirmskalierung um.
 constexpr int kModeW1 = 120, kModeW2 = 120, kModeH = 28;  // Umschalter "Standard | Ultra" in der Kopfzeile
 constexpr int kOptW = 200, kActH = 44;  // Aktionszeile der Uebersicht unter dem Banner: Hinweis/Fortschritt links, Umschalter und Optimieren-Knopf rechts
@@ -77,14 +77,14 @@ static RECT g_noteRect{};  // Hinweisleiste unter der Liste (Temp, Systemdateien
 static RECT g_btnRect{};  // Position des Clean-Buttons auf Listen-Seiten (dort erscheint waehrenddessen der Fortschrittsbalken)
 
 // Zustand der Hintergrund-Bereinigung
-constexpr UINT WM_CLEAN_TICK = WM_APP + 4, WM_CLEAN_DONE = WM_APP + 5, WM_BROWSER_DONE = WM_APP + 6, WM_DRIVE_DONE = WM_APP + 8;
+constexpr UINT WM_SCAN_DONE = WM_APP + 3, WM_CLEAN_TICK = WM_APP + 4, WM_CLEAN_DONE = WM_APP + 5, WM_BROWSER_DONE = WM_APP + 6, WM_DRIVE_DONE = WM_APP + 8;
 static std::atomic<bool> g_busy{false};
+static bool g_exitWhenDone = false;       // "Beenden" waehrend einer Bereinigung: sauber anhalten und danach schliessen (nur Oberflaeche)
 static std::atomic<bool> g_optDl{false};  // Optimieren hat auch die Downloads (in den Papierkorb) bereinigt
 static std::atomic<int> g_progDone{0}, g_progTotal{0}, g_resOk{0}, g_resFail{0};
 static std::atomic<ULONGLONG> g_ultraStart{0};   // Beginn der Ultra-Aktionen (GetTickCount64), 0 = keine laufen
 static std::atomic<unsigned long long> g_resFreed{0};
 static std::mutex g_jobMx;
-static int g_linkHot = 0;  // Maus ueber der Versionszeile in der Seitenleiste (Klick oeffnet das Ueber-Fenster)
 static std::vector<std::wstring> g_skipped;  // Namen der ersten uebersprungenen Eintraege (max. 5)
 static std::wstring g_curName;            // Datei, die gerade geloescht wird
 static std::wstring g_doneText, g_doneSub;  // Zusammenfassung nach Optimieren (Uebersicht), zwei Zeilen
@@ -147,13 +147,10 @@ static COLORREF ButtonColor(int id) {
     case ID_CLEAN:  return RGB(34, 197, 94);    // gruen
     case ID_EXIT:   return RGB(150, 60, 78);    // gedecktes rot
     case ID_TOGGLE: return RGB(70, 76, 110);    // blaugrau
-    case ID_UPDATE: return RGB(168, 85, 247);   // violett
-    case 230:       return RGB(168, 85, 247);   // "GitHub oeffnen" im Ueber-Fenster
-    case 240:       return RGB(34, 197, 94);    // "Jetzt aktualisieren" im Update-Fenster
+
     case 250:       return RGB(34, 197, 94);    // "Hinzufuegen" im Schutzlisten-Fenster
     case 260:       return RGB(34, 197, 94);    // "Browser schliessen" in der Browser-Abfrage
     case 270:       return RGB(34, 197, 94);    // erster Knopf (OK / Ja) der App-MessageBox
     }
     return RGB(70, 76, 110);
 }
-

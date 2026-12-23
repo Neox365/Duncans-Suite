@@ -114,12 +114,10 @@ static std::wstring LowerPath(const fs::path& p) {
     return s;
 }
 // true, wenn low (kleingeschrieben) echt unterhalb von dir liegt (nicht gleich)
-static bool UnderDir(const std::wstring& low, const fs::path& dir) {
-    if (dir.empty()) return false;
-    std::wstring d = LowerPath(dir);
-    if (d.size() > 3 && d.back() == L'\\') d.pop_back();
-    return low.size() > d.size() + 1 && low.compare(0, d.size(), d) == 0 && low[d.size()] == L'\\';
+static bool UnderLow(const std::wstring& low, const std::wstring& d) {   // d schon kleingeschrieben und ohne Schraegstrich am Ende
+    return !d.empty() && low.size() > d.size() + 1 && low.compare(0, d.size(), d) == 0 && low[d.size()] == L'\\';
 }
+static bool UnderDir(const std::wstring& low, const fs::path& dir) { return UnderLow(low, LowerPath(dir)); }
 static void AddChildren(std::vector<fs::path>& v, const fs::path& dir) {
     std::error_code ec;
     if (dir.empty() || !fs::is_directory(dir, ec)) return;
@@ -190,11 +188,29 @@ static std::vector<AppBase> AppCacheBases() {
     }
     return b;
 }
+static std::vector<fs::path> DevCacheDirs();
+// Dieselben Ordner, kleingeschrieben zum Vergleichen. Sie fuer jeden der oft ueber tausend Eintraege neu zusammenzustellen (mit Suche auf der Platte)
+// kostete 0,5 s; deshalb merkt sich jeder Thread die Liste fuer 5 Sekunden.
+struct UltraDirs {
+    ULONGLONG at = 0;
+    std::vector<std::pair<std::wstring, const wchar_t*>> app;
+    std::vector<std::wstring> dev;
+};
+static const UltraDirs& KnownUltraDirs() {
+    thread_local UltraDirs d;
+    const ULONGLONG now = GetTickCount64();
+    if (d.at && now - d.at < 5000) return d;
+    d = {};
+    for (const AppBase& ab : AppCacheBases()) d.app.push_back({LowerPath(ab.path), ab.label});
+    for (const fs::path& p : DevCacheDirs()) d.dev.push_back(LowerPath(p));
+    d.at = now;
+    return d;
+}
 static std::wstring AppCacheLabel(const fs::path& p) {
     if (!UltraOn()) return L"";
     const std::wstring lp = LowerPath(p);
-    for (const AppBase& ab : AppCacheBases())
-        if (UnderDir(lp, ab.path)) return std::wstring(ab.label) + L"  ·  " + p.filename().wstring();
+    for (const auto& [dir, label] : KnownUltraDirs().app)
+        if (UnderLow(lp, dir)) return std::wstring(label) + L"  ·  " + p.filename().wstring();
     return L"";
 }
 // Zwischenspeicher von Entwickler-Werkzeugen (alles wird bei Bedarf neu geladen, das naechste Installieren/Bauen dauert dann nur laenger).
@@ -274,12 +290,13 @@ static int DeepGroupOf(const fs::path& p) {
     if (UnderDir(lp, root / L"NVIDIA") || UnderDir(lp, root / L"AMD")) return GRP_DRIVER;
     if (lp.find(L"\\microsoft.windowsstore_") != std::wstring::npos) return GRP_STORE;
     if (UnderDir(lp, win / L"System32" / L"LogFiles" / L"WMI") || lp.find(L"\\diagnosis\\etllogs\\") != std::wstring::npos) return GRP_ETL;
-    for (const AppBase& ab : AppCacheBases())
-        if (UnderDir(lp, ab.path)) return GRP_APPCACHE;
+    const UltraDirs& known = KnownUltraDirs();
+    for (const auto& a : known.app)
+        if (UnderLow(lp, a.first)) return GRP_APPCACHE;
     if (UnderDir(lp, win / L"Minidump") || UnderDir(lp, win / L"LiveKernelReports") || lp == LowerPath(win / L"MEMORY.DMP")) return 2;   // Absturzabbilder
     if (UnderDir(lp, win / L"Logs" / L"CBS") || UnderDir(lp, win / L"Logs" / L"DISM")) return GRP_ETL;                                        // Windows-Wartungsprotokolle
-    for (const fs::path& d : DevCacheDirs())
-        if (UnderDir(lp, d)) return GRP_DEVCACHE;
+    for (const std::wstring& d : known.dev)
+        if (UnderLow(lp, d)) return GRP_DEVCACHE;
     if (UnderDir(lp, win / L"SoftwareDistribution") || UnderDir(lp, win / L"Logs") || lp.find(L"\\deliveryoptimization\\") != std::wstring::npos) return GRP_WUPDATE;
     if (UnderDir(lp, win / L"Temp")) return GRP_SETUP;
     static const wchar_t* kShader[] = {L"\\d3dscache\\", L"\\dxcache\\", L"\\glcache\\", L"\\vkcache\\", L"\\dxccache\\", L"\\computecache\\", L"\\nv_cache\\"};
@@ -348,9 +365,10 @@ static std::vector<fs::path> ListItemsRaw(int cat, bool deep) {
     return v;
 }
 
+static bool IsReparsePoint(const fs::path& p);
 static unsigned long long PathSize(const fs::path& p) {
     std::error_code ec;
-    if (fs::is_symlink(p, ec)) return 0;
+    if (IsReparsePoint(p)) return 0;   // Verknuepfung (auch Junction): geloescht wird nur sie selbst, nicht ihr Ziel
     if (fs::is_regular_file(p, ec)) {
         auto s = fs::file_size(p, ec);
         return ec ? 0 : s;
@@ -496,6 +514,7 @@ static void ShredContents(const std::wstring& lp, DWORD attrs) {
     }
     CloseHandle(f);
 }
+static std::atomic<bool> g_stopClean{false};   // "Beenden" waehrend einer Bereinigung: die aktuelle Datei noch fertig, dann anhalten
 static bool DeleteTree(const fs::path& p, int depth = 0) {
     const std::wstring lp = LongPath(p);
     const DWORD a = GetFileAttributesW(lp.c_str());
@@ -513,6 +532,7 @@ static bool DeleteTree(const fs::path& p, int depth = 0) {
     if (h != INVALID_HANDLE_VALUE) {
         do {
             if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            if (g_stopClean) { ok = false; break; }
             if (!DeleteTree(p / fd.cFileName, depth + 1)) ok = false;
         } while (FindNextFileW(h, &fd));
         FindClose(h);
@@ -652,4 +672,3 @@ static void AskEmptyRecycleBin(HWND owner) {
     AppBox(owner, SUCCEEDED(hr) ? L"Papierkorb geleert." : L"Papierkorb konnte nicht geleert werden.",
                 L"Duncan's Tidy", MB_OK | MB_ICONINFORMATION);
 }
-

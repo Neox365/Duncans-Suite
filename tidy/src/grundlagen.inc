@@ -177,4 +177,3 @@ static std::vector<fs::path> ListItems(int cat, bool deep = false) {
     g_protCount[cat] = (int)(before - v.size());
     return v;
 }
-
