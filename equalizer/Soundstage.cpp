@@ -346,14 +346,54 @@ StageIr BuildStageIr(const StageSettings& in)
     return ir;
 }
 
-std::string StageIrWav(const StageIr& ir)
+StageIr ResampleIr(const StageIr& ir, int rate)
+{
+    if (rate == kStageSampleRate || rate < kMinIrRate || rate > kMaxIrRate) return ir;
+    int a = rate, b = kStageSampleRate;
+    while (b) { const int t = a % b; a = b; b = t; }
+    const int up = rate / a, down = kStageSampleRate / a;                          // rate / 48000 als gekuerzter Bruch
+    const double cut = 0.96 * std::min(1.0, static_cast<double>(rate) / kStageSampleRate);      // Grenze knapp unter der kleineren halben Abtastrate
+    const int half = static_cast<int>(std::ceil(48.0 / cut));                      // halbe Filterlaenge in 48-kHz-Schritten
+    std::vector<double> table(static_cast<size_t>(up) * 2 * half);                 // je Zwischenstelle ein gefensterter Sinc
+    for (int p = 0; p < up; ++p) {
+        double sum = 0.0;
+        for (int k = 0; k < 2 * half; ++k) {
+            const double x = (k - half + 1) - static_cast<double>(p) / up, u = x / half;
+            const double sinc = std::fabs(x) < 1e-9 ? cut : std::sin(kPi * cut * x) / (kPi * x);
+            const double v = std::fabs(u) >= 1.0 ? 0.0 : sinc * (0.42 + 0.5 * std::cos(kPi * u) + 0.08 * std::cos(2.0 * kPi * u));
+            table[static_cast<size_t>(p) * 2 * half + k] = v;
+            sum += v;
+        }
+        for (int k = 0; k < 2 * half; ++k) table[static_cast<size_t>(p) * 2 * half + k] *= static_cast<double>(down) / up / sum;     // Pegel bleibt gleich
+    }
+    const long long n = static_cast<long long>(ir.length());
+    const size_t len = static_cast<size_t>((n + 2 * half) * up / down) + 1;
+    StageIr o;
+    o.channels = ir.channels;
+    for (int c = 0; c < ir.channels; ++c) {
+        o.ch[c].resize(len);
+        for (size_t i = 0; i < len; ++i) {
+            const long long num = static_cast<long long>(i) * down, at = num / up - half;      // um "half" verspaetet, damit der Vorlauf des Filters Platz hat
+            const double* h = &table[static_cast<size_t>(num % up) * 2 * half];
+            double y = 0.0;
+            for (int k = 0; k < 2 * half; ++k) {
+                const long long j = at + k - half + 1;
+                if (j >= 0 && j < n) y += h[k] * ir.ch[c][static_cast<size_t>(j)];
+            }
+            o.ch[c][i] = static_cast<float>(y);
+        }
+    }
+    return o;
+}
+
+std::string StageIrWav(const StageIr& ir, int rate)
 {
     const uint32_t n = static_cast<uint32_t>(ir.length()), ch = static_cast<uint32_t>(ir.channels), bytes = n * ch * 4;
     std::string o;
     auto u32 = [&](uint32_t v) { o.append(reinterpret_cast<const char*>(&v), 4); };
     auto u16 = [&](uint16_t v) { o.append(reinterpret_cast<const char*>(&v), 2); };
     o += "RIFF"; u32(36 + bytes); o += "WAVEfmt "; u32(16);
-    u16(3); u16(static_cast<uint16_t>(ch)); u32(kStageSampleRate); u32(kStageSampleRate * ch * 4); u16(static_cast<uint16_t>(ch * 4)); u16(32);
+    u16(3); u16(static_cast<uint16_t>(ch)); u32(static_cast<uint32_t>(rate)); u32(static_cast<uint32_t>(rate) * ch * 4); u16(static_cast<uint16_t>(ch * 4)); u16(32);
     o += "data"; u32(bytes);
     o.reserve(o.size() + bytes);
     for (uint32_t i = 0; i < n; ++i)

@@ -33,6 +33,14 @@ static int Count(const std::string& s, const std::string& sub)
     int c = 0; for (size_t p = s.find(sub); p != std::string::npos; p = s.find(sub, p + 1)) ++c; return c;
 }
 
+// Lauteste Stelle der ganzen Konfiguration samt Vorverstaerkung: nie ueber 0 dB, aber auch nicht unnoetig leise
+static bool FitsHeadroom(const eq::Settings& s)
+{
+    const double p = eq::PeakDbFromConfig(eq::BuildConfig(s));
+    if (p > 0.11 || p < -1.0) std::printf("  lauteste Stelle %.2f dB\n", p);
+    return p <= 0.11 && p >= -1.0;
+}
+
 int main()
 {
     using namespace eq;
@@ -40,7 +48,7 @@ int main()
     {
         Settings f; f.enabled = true; f.steps = true;
         const std::string c = BuildConfig(f);
-        CHECK(Count(c, "Filter: ON LSC Fc 120 Hz Gain -8 dB") == 1 && Count(c, "Fc 4500 Hz Gain 5 dB") == 1 && PreampDb(f) == -5);
+        CHECK(Count(c, "Filter: ON LSC Fc 120 Hz Gain -8 dB") == 1 && Count(c, "Fc 4500 Hz Gain 5 dB") == 1 && FitsHeadroom(f));
         const std::vector<double> db = ResponseDb(f, std::vector<double>{ 50.0, 4500.0 });
         CHECK(db[1] - db[0] > 10.0);
         std::vector<Profile> list(1); list[0].name = L"S"; list[0].s = f;
@@ -63,7 +71,8 @@ int main()
         thr[1][4] += 15.0; thr[0][0] += 60.0; thr[0][1] -= 30.0;
         ::hear::Gains(thr, h.hear);
         CHECK(h.hear[1][4] == 6 && h.hear[0][0] == ::hear::kMaxGain && h.hear[0][1] == ::hear::kMinGain);
-        CHECK(PreampDb(h) == -::hear::kMaxGain);
+        CHECK(FitsHeadroom(h));
+        std::swap(h.hear[0], h.hear[1]); CHECK(FitsHeadroom(h)); std::swap(h.hear[0], h.hear[1]);      // die lautere Seite zaehlt, egal welche
         const std::string c = BuildConfig(h);
         CHECK(Count(c, "Channel: L\r\n") == 1 && Count(c, "Channel: R\r\nFilter: ON PK Fc 4000 Hz Gain 6 dB Q 1.4") == 1 && Count(c, "Channel: all") == 1);
         CHECK(!HasHearing(BypassSettings(h)));
@@ -99,7 +108,19 @@ int main()
     CHECK(PreampDb(p) == 0);
     p.gains[2] = 6; CHECK(PreampDb(p) == -6);
     p.gains[2] = -5; CHECK(PreampDb(p) == 0);          // nur Absenkungen: keine Vorabsenkung noetig
-    p.gains[5] = 12; p.bass = true; p.voice = true; CHECK(PreampDb(p) == -18);   // gedeckelt
+    p.gains[5] = 12; p.bass = true; p.voice = true; p.enabled = true; CHECK(FitsHeadroom(p));
+    {   // nur so leise wie noetig, auch bei eigenen Filtern
+        Settings q; q.enabled = true; q.bass = q.voice = true; CHECK(PreampDb(q) == -4 && FitsHeadroom(q));     // Bass und Sprache liegen auseinander: nicht -7
+        q.night = true; CHECK(FitsHeadroom(q));
+        Settings f; f.enabled = true; f.extra = { "Filter: ON PK Fc 1000.0 Hz Gain 10.0 dB Q 1.00" }; CHECK(PreampDb(f) == -10 && FitsHeadroom(f));
+        f.extra = { "Filter: ON PK Fc 1234.5 Hz Gain 9.0 dB Q 20.00" }; CHECK(PreampDb(f) == -9);               // sehr schmal
+        f.extra = { "Preamp: -10 dB", "Filter: ON PK Fc 1000.0 Hz Gain 10.0 dB Q 1.00" }; CHECK(PreampDb(f) == 0);      // die Datei bringt ihren eigenen Preamp mit
+        f.extra = { "Preamp: 5 dB" }; CHECK(PreampDb(f) == 0);                                                 // gewollt lauter
+        Settings st; st.enabled = true; st.steps = true; CHECK(PreampDb(st) == -7 && FitsHeadroom(st));
+        for (int& g : st.gains) g = 12;
+        st.bass = st.voice = true; CHECK(FitsHeadroom(st));
+        for (int i = 0; i < PresetCount(); ++i) { Settings ps; ps.enabled = true; std::memcpy(ps.gains, PresetAt(i).gains, sizeof ps.gains); CHECK(FitsHeadroom(ps)); }
+    }
     {   // Nachtmodus: Filter im Text, Preamp, Speichern/Laden
         Settings n; n.enabled = true; n.night = true;
         const std::string nt = BuildConfig(n);
@@ -249,7 +270,7 @@ int main()
     t = BuildConfig(on);
     CHECK(t.find("Filter: ON LSC Fc 110 Hz Gain 4 dB") != std::string::npos);
     CHECK(t.find("Filter: ON PK Fc 3000 Hz Gain 3 dB Q 1.0") != std::string::npos);
-    CHECK(t.find("Preamp: -13 dB") != std::string::npos);
+    CHECK(FitsHeadroom(on));
     Settings onlyBass; onlyBass.enabled = true; onlyBass.bass = true;
     t = BuildConfig(onlyBass);
     CHECK(t.find("GraphicEQ") == std::string::npos && t.find("LSC") != std::string::npos && t.find("Preamp: -4 dB") != std::string::npos);
@@ -650,7 +671,7 @@ int main()
         const Settings b = BypassSettings(a);
         const std::string cfg = BuildConfig(b);
         CHECK(cfg.find("Filter:") == std::string::npos && cfg.find("GraphicEQ") == std::string::npos);
-        CHECK(cfg.find("Preamp: -8 dB") != std::string::npos);                                         // -6 automatisch, -2 aus der Datei
+        CHECK(cfg.find("Preamp: -6 dB") != std::string::npos);                                         // -4 automatisch (6 - 2), -2 aus der Datei
         Settings flat;
         CHECK(BuildConfig(BypassSettings(flat)).find("Preamp") == std::string::npos);
     }
@@ -753,7 +774,12 @@ int main()
         CHECK(MicDeviceKey(L"\xC4\xD6").empty() && MicDeviceKey(L"ab").empty());
         Settings m; m.micMode = 3; m.micDevice = L"Mikrofon (Blue Yeti)";
         const std::string c = BuildConfig(m);                              // Equalizer aus, Mikrofon wirkt trotzdem
-        CHECK(c.find("Device: Blue Yeti\r\nFilter: ON HP Fc 90 Hz\r\n") != std::string::npos && c.find("Fc 3500 Hz Gain 3 dB") != std::string::npos && c.rfind("Device: all") != std::string::npos);
+        CHECK(c.find("Device: Blue Yeti\r\nIf: stage == \"capture\"\r\nFilter: ON HP Fc 90 Hz\r\n") != std::string::npos && c.find("Fc 3500 Hz Gain 3 dB") != std::string::npos && c.find("EndIf:\r\nDevice: all") != std::string::npos);
+        m.enabled = m.bass = true;                                         // Wiedergabe: nie auf der Aufnahme, und vor dem Mikrofon-Abschnitt zu Ende
+        const std::string both = BuildConfig(m);
+        const size_t open = both.find("If: stage != \"capture\"\r\n"), close = both.find("EndIf:\r\n");
+        CHECK(open < both.find("Preamp:") && both.find("LSC Fc 110") < close && close < both.find("Device: Blue Yeti") && Count(both, "\nIf:") == Count(both, "\nEndIf:"));
+        m.enabled = m.bass = false;
         m.micMode = 2;
         CHECK(BuildConfig(m).find("PK Fc") == std::string::npos && BuildConfig(m).find("HP Fc 90") != std::string::npos);
         m.micDevice = L"\xC4\xD6";
@@ -981,6 +1007,77 @@ int main()
             CHECK(SaveSettings(ss, sp));
             Settings ls; CHECK(LoadSettings(ls, sp) && ls.stage.surround && ls.stage.on);
             DeleteFileW(sp.c_str());
+        }
+
+        // Andere Abtastraten: gleicher Klang, passende Bedingungen in der Konfiguration, Aufraeumen
+        {
+            StageSettings kino = RoomDefaults(2); kino.on = true;
+            const StageIr ref = BuildStereoFxIr(kino);
+            auto level = [](const StageIr& ir, int c, double f, double rate) {
+                double re = 0, im = 0;
+                for (size_t i = 0; i < ir.length(); ++i) { const double w = 6.283185307179586 * f * static_cast<double>(i) / rate; re += ir.ch[c][i] * std::cos(w); im += ir.ch[c][i] * std::sin(w); }
+                return 10.0 * std::log10(re * re + im * im + 1e-12);
+            };
+            for (int rate : { 16000, 44100, 88200, 96000, 192000 }) {
+                const StageIr o = ResampleIr(ref, rate);
+                double worst = 0;
+                for (int c = 0; c < 2; ++c) for (double f : { 50.0, 200.0, 1000.0, 3000.0, 7000.0, 12000.0, 18000.0 }) if (f < rate * 0.45) worst = std::max(worst, std::fabs(level(o, c, f, rate) - level(ref, c, f, kStageSampleRate)));
+                if (worst > 0.1) std::printf("  %d Hz: Abweichung %.3f dB\n", rate, worst);
+                CHECK(o.channels == 2 && worst <= 0.1);
+                const std::string w = StageIrWav(o, rate);
+                int in = 0; std::memcpy(&in, &w[24], 4);
+                CHECK(in == rate);
+            }
+            CHECK(ResampleIr(ref, kStageSampleRate).ch[0] == ref.ch[0]);
+            wchar_t tr[MAX_PATH]; GetTempPathW(MAX_PATH, tr);
+            const std::wstring rd = std::wstring(tr) + L"duncans_rate_test" + std::to_wstring(GetCurrentProcessId()), rc = rd + L"\\config\\";
+            CreateDirectoryW(rd.c_str(), nullptr); CreateDirectoryW((rd + L"\\config").c_str(), nullptr);
+            Settings rs; rs.enabled = true; rs.stage = kino;
+            CHECK(ApplyToDir(rd, rs, { 44100, 48000, 44100, 5 }) == ApplyResult::Applied);
+            std::string rt = Slurp(rc + L"duncans-equalizer.txt");
+            CHECK(Count(rt, "If: sampleRate == 48000\r\nConvolution: ") == 1 && Count(rt, "If: sampleRate == 44100\r\nConvolution: ") == 1 && Count(rt, "sampleRate") == 2 && rt.find("duncans-room-fx-44100.wav") != std::string::npos);
+            CHECK(Slurp(rc + L"duncans-room-fx-44100.wav") == StageIrWav(ResampleIr(ref, 44100), 44100) && Slurp(rc + L"duncans-room-44100.wav") == "<fehlt>");
+            rs.stage.surround = true;
+            CHECK(ApplyToDir(rd, rs, { 96000 }) == ApplyResult::Applied);
+            CHECK(Slurp(rc + L"duncans-room-fx-44100.wav") == "<fehlt>" && Slurp(rc + L"duncans-room-96000.wav") != "<fehlt>" && Slurp(rc + L"duncans-room-fx-96000.wav") != "<fehlt>" && Slurp(rc + L"duncans-room-fx.wav") != "<fehlt>");
+            rs.stage.on = false;
+            CHECK(ApplyToDir(rd, rs, { 96000 }) == ApplyResult::Applied && Slurp(rc + L"duncans-room-96000.wav") == "<fehlt>" && Slurp(rc + L"duncans-room-fx-96000.wav") == "<fehlt>" && Slurp(rc + L"duncans-room-fx.wav") == "<fehlt>");
+
+            // Kein Schreibrecht fuer das Plugin: alles andere kommt trotzdem an
+            CreateDirectoryW((rd + L"\\VSTPlugins").c_str(), nullptr);
+            const std::wstring dll = rd + L"\\VSTPlugins\\" + kCompDllName;
+            SetCompDll("neu", 3);
+            Settings pd; pd.enabled = true; pd.comp = 1; pd.bass = true;
+            CHECK(ApplyToDir(rd, pd) == ApplyResult::Applied && Slurp(dll) == "neu");
+            SetCompDll("neuer", 5);
+            SetFileAttributesW(dll.c_str(), FILE_ATTRIBUTE_READONLY);
+            pd.voice = true;
+            CHECK(ApplyToDir(rd, pd) == ApplyResult::PluginDenied);
+            rt = Slurp(rc + L"duncans-equalizer.txt");
+            CHECK(rt.find("Fc 3000 Hz") != std::string::npos && rt.find("VSTPlugin:") != std::string::npos && Slurp(dll) == "neu");      // das aeltere Plugin laeuft weiter
+            SetFileAttributesW(dll.c_str(), FILE_ATTRIBUTE_NORMAL);
+            CHECK(ApplyToDir(rd, pd) == ApplyResult::Applied && Slurp(dll) == "neuer");
+            SetCompDll(nullptr, 0);
+
+            // Beispiel-Einstellung von Equalizer APO
+            const std::string apoText = "Preamp: -6 dB\r\nInclude: example.txt\r\nGraphicEQ: 25 0; 40 0\r\nInclude: duncans-equalizer.txt\r\n";
+            CHECK(HasApoExample(apoText) && DisableApoExample(apoText) == "# Preamp: -6 dB\r\n# Include: example.txt\r\nGraphicEQ: 25 0; 40 0\r\nInclude: duncans-equalizer.txt\r\n");
+            CHECK(!HasApoExample(DisableApoExample(apoText)) && !HasApoExample("Preamp: -6 dB\r\n") && !HasApoExample("Include: example.txt") && !HasApoExample(""));
+            CHECK(DisableApoExample("Preamp: -6 dB\r\nX") == "Preamp: -6 dB\r\nX" && DisableApoExample("Include: example.txt\nPreamp: -6 dB") == "# Include: example.txt\n# Preamp: -6 dB");
+            Put(rc + L"config.txt", apoText);
+            CHECK(ApoExampleActive(rd) && RemoveApoExample(rd) == ApplyResult::Applied && !ApoExampleActive(rd) && Slurp(rc + L"config.txt") == DisableApoExample(apoText));
+
+            // Der Weg mit Administratorrechten (settings.txt) ergibt genau dieselbe Konfiguration
+            Settings ad; ad.enabled = true; ad.preamp = -5; ad.comp = 2; ad.bass = true; ad.balance = 3; ad.stage = kino; ad.micMode = 3; ad.micDevice = L"Blue Yeti"; ad.apoHint = false;
+            ad.extra = { "Preamp: -6.2 dB", "Filter: ON PK Fc 2200 Hz Gain -3.1 dB Q 1.8", "GraphicEQ: 20 -1.5; 100 0" }; ad.hear[1][2] = 4;
+            Settings lo; CHECK(SaveSettings(ad, rc + L"a.txt") && LoadSettings(lo, rc + L"a.txt") && lo.preamp == -5 && lo.extra == ad.extra && !lo.apoHint);
+            CHECK(BuildConfig(lo, "", "C:\\a.wav", "C:\\b.wav", "C:\\c.dll") == BuildConfig(ad, "", "C:\\a.wav", "C:\\b.wav", "C:\\c.dll"));
+            Put(rc + L"a.txt", "enabled=1\r\nextra=Include: C:/x.txt\r\npreamp=99\r\n");
+            CHECK(LoadSettings(lo, rc + L"a.txt") && lo.extra.empty() && lo.preamp == kMaxGain && lo.apoHint);
+
+            for (const wchar_t* f : { L"a.txt", L"config.txt", L"duncans-equalizer.txt", L"duncans-comp.ini" }) DeleteFileW((rc + f).c_str());
+            DeleteFileW(dll.c_str()); RemoveDirectoryW((rd + L"\\VSTPlugins").c_str()); RemoveDirectoryW((rd + L"\\config").c_str());
+            CHECK(RemoveDirectoryW(rd.c_str()));                             // nichts liegen geblieben
         }
 
         // WAV: 4 Kanaele, Float, Laenge passt
