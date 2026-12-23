@@ -29,7 +29,7 @@ static std::vector<AutoEntry> g_drv, g_drvTmp;  // Laufwerke-Seite: eine Karte p
 static std::vector<AutoEntry> g_grp;            // Temp- und Systemdateien-Seite: eine Karte pro Gruppe (level = Gruppennummer)
 static std::vector<AutoEntry> g_unin, g_uninTmp;  // Programme-Seite: eine Karte pro installiertem Programm
 static std::atomic<bool> g_uninLoading{false};
-static ULONGLONG g_uninTick = 0;                // GetTickCount64 des letzten Abschlusses, damit die Liste nicht bei jedem Fensterwechsel neu gelesen wird
+static unsigned long long g_uninStamp = 0;      // UninstStamp() beim letzten Einlesen: neu gelesen wird nur, wenn sich seitdem etwas geaendert hat
 static bool g_unSortSize = true;                // true = nach Groesse, false = nach Name
 static std::atomic<bool> g_drvLoading{false};
 static std::vector<AutoEntry>& Cur() { return g_page == kBrowserPage ? g_brow : g_page == kDrivePage ? g_drv : g_page == kUninstPage ? g_unin : (g_page >= 1 && g_page <= 3) ? g_grp : g_auto; }

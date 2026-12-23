@@ -8,7 +8,7 @@ static const wchar_t* const kInfoTexts[7] = {
     L"• Gelöschtes landet im Papierkorb und lässt sich wiederherstellen.\n"
     L"• „Alle / Keine“ wählt alles an oder ab.\n"
     L"• „Schutzliste“: Dateinamen oder Muster (z. B. *.pdf), die nie gelöscht werden. Systemdateien wie desktop.ini sind immer geschützt.\n"
-    L"• „Auto-Clean“ räumt den Ordner im eingestellten Intervall auf. Intervall und Größengrenze stellst du in den Einstellungen ein.",
+    L"• „Auto-Clean“ fragt im eingestellten Intervall nach und räumt den Ordner dann auf. Intervall und Größengrenze stellst du in den Einstellungen ein.",
     // Seite 1
     L"Temporäre Dateien deines Benutzerkontos (AppData\\Local\\Temp).\n"
     L"\n"

@@ -11,7 +11,7 @@ static void AddBrowserCaches(std::vector<fs::path>& v, int only = -1) {
     for (int bi = 0; bi < 3; ++bi) {
         if (only >= 0 && only != bi) continue;
         const fs::path& root = chromium[bi];
-        for (const auto& prof : fs::directory_iterator(root, fs::directory_options::skip_permission_denied, ec)) {
+        for (const auto& prof : DirEntries(root)) {
             std::wstring pn = prof.path().filename().wstring();
             if (_wcsicmp(pn.c_str(), L"Default") != 0 && _wcsnicmp(pn.c_str(), L"Profile ", 8) != 0) continue;
             for (const wchar_t* sub : kSubs) {
@@ -31,7 +31,7 @@ static void AddBrowserCaches(std::vector<fs::path>& v, int only = -1) {
             }
         ec.clear();
     }
-    if (only < 0 || only == 3) for (const auto& prof : fs::directory_iterator(lad / L"Mozilla" / L"Firefox" / L"Profiles", fs::directory_options::skip_permission_denied, ec)) {
+    if (only < 0 || only == 3) for (const auto& prof : DirEntries(lad / L"Mozilla" / L"Firefox" / L"Profiles")) {
         fs::path c = prof.path() / L"cache2";
         if (fs::is_directory(c, ec)) v.push_back(c);
     }
@@ -58,7 +58,7 @@ static void AddBrowserData(std::vector<fs::path>& v, int only, int kind) {
     const fs::path chromium[] = {lad / L"Google" / L"Chrome" / L"User Data", lad / L"Microsoft" / L"Edge" / L"User Data", lad / L"BraveSoftware" / L"Brave-Browser" / L"User Data"};
     for (int bi = 0; bi < 3; ++bi) {
         if (only != bi) continue;
-        for (const auto& prof : fs::directory_iterator(chromium[bi], fs::directory_options::skip_permission_denied, ec)) {
+        for (const auto& prof : DirEntries(chromium[bi])) {
             const std::wstring pn = prof.path().filename().wstring();
             if (_wcsicmp(pn.c_str(), L"Default") != 0 && _wcsnicmp(pn.c_str(), L"Profile ", 8) != 0) continue;
             profileFiles(prof.path());
@@ -70,7 +70,7 @@ static void AddBrowserData(std::vector<fs::path>& v, int only, int kind) {
         for (const fs::path& base : {og, og / L"Default", ogRoam, ogRoam / L"Default"}) profileFiles(base);
     }
     if (only == 3 && kind == 2) {
-        for (const auto& prof : fs::directory_iterator(roam / L"Mozilla" / L"Firefox" / L"Profiles", fs::directory_options::skip_permission_denied, ec))
+        for (const auto& prof : DirEntries(roam / L"Mozilla" / L"Firefox" / L"Profiles"))
             addFiles(prof.path(), {L"cookies.sqlite", L"cookies.sqlite-wal", L"cookies.sqlite-shm"});
         ec.clear();
     }
@@ -123,7 +123,7 @@ static bool UnderDir(const std::wstring& low, const fs::path& dir) {
 static void AddChildren(std::vector<fs::path>& v, const fs::path& dir) {
     std::error_code ec;
     if (dir.empty() || !fs::is_directory(dir, ec)) return;
-    for (const auto& e : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) v.push_back(e.path());
+    for (const auto& e : DirEntries(dir)) v.push_back(e.path());
 }
 static void AddDeepItems(std::vector<fs::path>& v) {
     const fs::path lad = KnownFolder(FOLDERID_LocalAppData), low = KnownFolder(FOLDERID_LocalAppDataLow), pd = KnownFolder(FOLDERID_ProgramData);
@@ -182,8 +182,8 @@ static std::vector<AppBase> AppCacheBases() {
         b.push_back({lad / L"Steam" / L"htmlcache", L"Steam"});
         b.push_back({lad / L"Steam" / L"htmlcache" / L"Default", L"Steam"});
         b.push_back({lad / L"Packages" / L"MSTeams_8wekyb3d8bbwe" / L"LocalCache" / L"Microsoft" / L"MSTeams" / L"EBWebView" / L"Default", L"Teams"});
-        std::error_code ec;  // Epic Games Launcher: Web-Caches heissen webcache, webcache_4430 usw.
-        for (const auto& e : fs::directory_iterator(lad / L"EpicGamesLauncher" / L"Saved", fs::directory_options::skip_permission_denied, ec)) {
+        // Epic Games Launcher: Web-Caches heissen webcache, webcache_4430 usw.
+        for (const auto& e : DirEntries(lad / L"EpicGamesLauncher" / L"Saved")) {
             std::error_code e2;
             if (e.is_directory(e2) && LowerPath(e.path().filename()).rfind(L"webcache", 0) == 0) b.push_back({e.path(), L"Epic Games"});
         }
@@ -212,8 +212,8 @@ static std::vector<fs::path> DevCacheDirs() {
     d.push_back(lad / L"Composer" / L"cache");             // PHP Composer
     d.push_back(lad / L"pypoetry" / L"Cache");             // Python Poetry
     d.push_back(lad / L"uv" / L"cache");                   // Python uv
-    std::error_code ec;                                    // JetBrains-IDEs: je Produkt und Version der Ordner "caches" (wird beim naechsten Start neu aufgebaut)
-    for (const auto& e : fs::directory_iterator(lad / L"JetBrains", fs::directory_options::skip_permission_denied, ec)) {
+    // JetBrains-IDEs: je Produkt und Version der Ordner "caches" (wird beim naechsten Start neu aufgebaut)
+    for (const auto& e : DirEntries(lad / L"JetBrains")) {
         std::error_code e2;
         const fs::path c = e.path() / L"caches";
         if (e.is_directory(e2) && fs::is_directory(c, e2)) d.push_back(c);
@@ -239,14 +239,13 @@ static void AddUltraItems(std::vector<fs::path>& v) {
     }
     auto addEtl = [&](const fs::path& d) {  // nur .etl-Dateien (Ablaufverfolgungs-Protokolle), keine Unterordner
         if (d.empty()) return;
-        for (const auto& e : fs::directory_iterator(d, fs::directory_options::skip_permission_denied, ec)) {
+        for (const auto& e : DirEntries(d)) {
             std::error_code e2;
             if (!e.is_regular_file(e2)) continue;
             std::wstring x = e.path().extension().wstring();
             for (auto& c : x) c = (wchar_t)towlower(c);
             if (x == L".etl") v.push_back(e.path());
         }
-        ec.clear();
     };
     if (!pd.empty()) {
         const fs::path d = pd / L"Microsoft" / L"Diagnosis" / L"ETLLogs";
@@ -325,10 +324,8 @@ static std::atomic<bool> g_restartExplorer{false};
 
 static std::vector<fs::path> ListItemsRaw(int cat, bool deep) {
     std::vector<fs::path> v;
-    std::error_code ec;
     auto addDir = [&](const fs::path& d) {
-        for (const auto& e : fs::directory_iterator(d, fs::directory_options::skip_permission_denied, ec)) v.push_back(e.path());
-        ec.clear();
+        for (const auto& e : DirEntries(d)) v.push_back(e.path());
     };
     fs::path lad = KnownFolder(FOLDERID_LocalAppData);
     if (cat == CAT_DL) {
@@ -336,11 +333,10 @@ static std::vector<fs::path> ListItemsRaw(int cat, bool deep) {
     } else if (cat == CAT_TEMP) {
         addDir(lad / L"Temp");
     } else if (cat == CAT_SYS) {
-        for (const auto& e : fs::directory_iterator(lad / L"Microsoft" / L"Windows" / L"Explorer", ec)) {
+        for (const auto& e : DirEntries(lad / L"Microsoft" / L"Windows" / L"Explorer")) {
             std::wstring n = e.path().filename().wstring();
             if (_wcsnicmp(n.c_str(), L"thumbcache_", 11) == 0 || _wcsnicmp(n.c_str(), L"iconcache_", 10) == 0) v.push_back(e.path());
         }
-        ec.clear();
         addDir(lad / L"CrashDumps");
         addDir(lad / L"Microsoft" / L"Windows" / L"WER" / L"ReportArchive");
         addDir(lad / L"Microsoft" / L"Windows" / L"WER" / L"ReportQueue");
@@ -480,6 +476,11 @@ static void ShredContents(const std::wstring& lp, DWORD attrs) {
     if (attrs & FILE_ATTRIBUTE_SPARSE_FILE) return;   // wuerde Gigabyte an Platz belegen
     HANDLE f = CreateFileW(lp.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;           // in Benutzung: das Loeschen scheitert danach ohnehin
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(f, &info) || info.nNumberOfLinks > 1) {   // Hardlink: derselbe Inhalt gehoert auch zu einer Datei an anderer Stelle (z. B. uv-Cache und Projekt)
+        CloseHandle(f);
+        return;
+    }
     LARGE_INTEGER sz{};
     if (GetFileSizeEx(f, &sz) && sz.QuadPart > 0) {
         std::vector<BYTE> buf(1 << 16);
@@ -519,6 +520,7 @@ static bool DeleteTree(const fs::path& p, int depth = 0) {
     return ok && RemoveDirectoryW(lp.c_str()) != 0;
 }
 
+static HWND MainWnd();   // Hauptfenster, nullptr im Auto-Lauf
 static bool DeleteEntry(const fs::path& p, bool permanent) {
     if (IsCriticalPath(p)) return false;  // Systemordner, Programme, Laufwerkswurzeln: nie
     if (IsReparsePoint(p)) return RemoveLinkOnly(p);
@@ -531,7 +533,8 @@ static bool DeleteEntry(const fs::path& p, bool permanent) {
     op.wFunc = FO_DELETE;
     op.pFrom = from.c_str();
     op.fFlags = FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
-    if (!permanent) op.fFlags |= FOF_ALLOWUNDO;
+    op.fFlags |= FOF_ALLOWUNDO | FOF_WANTNUKEWARNING;   // passt etwas nicht in den Papierkorb, fragt Windows, statt es still endgueltig zu loeschen
+    op.hwnd = MainWnd();                                // Besitzer dieser Rueckfrage, damit sie nicht hinter dem Fenster liegt
     return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
 }
 
@@ -576,33 +579,37 @@ static void CleanPaths(const std::vector<fs::path>& items, bool permanent, int& 
     RecordFreed(freed);
 }
 
-// Kommandozeile/Auto: leert Downloads und setzt den Zaehler zurueck
-static bool CleanDownloads(bool dryRun, bool permanent, int& ok, int& failed) {
-    ok = failed = 0;
-    if (KnownFolder(FOLDERID_Downloads).empty()) return false;
+// Kommandozeile/Auto: was im Downloads-Ordner dran ist (ohne Eintraege unter der Groessengrenze)
+static std::vector<fs::path> AutoDownloads() {
     auto items = ListItems(CAT_DL);
-    if (const unsigned long long keep = (unsigned long long)KeepBelowMB() * 1048576ull)  // Eintraege unter der Groessengrenze bleiben erhalten
+    if (const unsigned long long keep = (unsigned long long)KeepBelowMB() * 1048576ull)
         items.erase(std::remove_if(items.begin(), items.end(), [&](const fs::path& p) { return PathSize(p) < keep; }), items.end());
-    if (dryRun) {
-        for (const auto& p : items) std::wcout << L"[dry-run] " << p.wstring() << L"\n";
-        return true;
-    }
-    CleanPaths(items, permanent, ok, failed);
-    MarkCleaned();
-    return true;
+    return items;
 }
 
 // Auto-Clean, falls in den Einstellungen gewaehlt: zusaetzlich Temp und Systemdateien (immer endgueltig; Schutzliste gilt)
-static void CleanExtras(bool dryRun, int& ok, int& failed) {
-    if (!GetFlag(L"AutoExtra", false)) return;
+static std::vector<fs::path> AutoExtras() {
+    if (!GetFlag(L"AutoExtra", false)) return {};
     auto items = ListItems(CAT_TEMP);
     auto sys = ListItems(CAT_SYS);
     items.insert(items.end(), sys.begin(), sys.end());
-    if (dryRun) {
-        for (const auto& p : items) std::wcout << L"[dry-run] " << p.wstring() << L"\n";
-        return;
-    }
-    CleanPaths(items, true, ok, failed);
+    return items;
+}
+
+// Rueckfrage vor dem Auto-Clean; geloescht werden danach genau diese Eintraege
+static bool AskAutoClean(const std::vector<fs::path>& downloads, const std::vector<fs::path>& extras, bool permanent) {
+    auto line = [](const wchar_t* what, const std::vector<fs::path>& v, bool perm) {
+        unsigned long long b = 0;
+        for (const auto& p : v) b += PathSize(p);
+        return std::wstring(L"\n • ") + what + L": " + std::to_wstring(v.size()) + (v.size() == 1 ? L" Eintrag (" : L" Einträge (") + FormatSize(b) + L") – " +
+               (perm ? L"endgültig" : L"landen im Papierkorb");
+    };
+    std::wstring q = L"Das automatische Aufräumen ist wieder dran:\n";
+    if (!downloads.empty()) q += line(L"Downloads", downloads, permanent);
+    if (!extras.empty()) q += line(L"Temp- und Systemdateien", extras, true);
+    const int days = AutoDays();
+    q += L"\n\nJetzt aufräumen?\n\n„Nein“ löscht nichts und fragt " + (days == 1 ? std::wstring(L"morgen") : L"in " + std::to_wstring(days) + L" Tagen") + L" wieder.";
+    return AppBox(nullptr, q.c_str(), L"Duncan's Tidy", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
 }
 
 // Prueft die 30 Tage. Rueckgabe: true, wenn jetzt aufgeraeumt werden soll.

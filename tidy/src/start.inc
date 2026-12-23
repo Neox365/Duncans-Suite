@@ -217,19 +217,33 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
         freopen_s(&f, "CONOUT$", "w", stderr);
     }
 
-    if (autoMode && !AutoCleanOn()) return 0;  // Auto-Clean wurde ausgeschaltet
+    // Nur --force und --dry-run laufen ohne Rueckfrage. Alles andere (auch eine auf die exe gezogene Datei) verhaelt sich wie --auto.
+    const bool ask = !force && !dryRun;
+    if (ask && !AutoCleanOn()) return 0;  // Auto-Clean wurde ausgeschaltet
     if (!Due(force)) return 0;
-    int ok, failed;
-    if (!CleanDownloads(dryRun, permanent, ok, failed)) {
+    if (KnownFolder(FOLDERID_Downloads).empty()) {
         std::cerr << "Downloads-Ordner nicht gefunden.\n";
         return 1;
     }
-    if (!dryRun) std::cout << ok << " Eintraege geloescht, " << failed << " fehlgeschlagen.\n";
+    const auto downloads = AutoDownloads(), extras = AutoExtras();
+    if (dryRun) {
+        for (const auto* v : {&downloads, &extras})
+            for (const auto& p : *v) std::wcout << L"[dry-run] " << p.wstring() << L"\n";
+        return 0;
+    }
+    if (ask && !(downloads.empty() && extras.empty()) && !AskAutoClean(downloads, extras, permanent)) {
+        MarkCleaned();  // abgelehnt: erst beim naechsten Termin wieder fragen, nicht bei jeder Anmeldung
+        return 0;
+    }
+    int ok = 0, failed = 0;
+    CleanPaths(downloads, permanent, ok, failed);
+    MarkCleaned();
+    std::cout << ok << " Eintraege geloescht, " << failed << " fehlgeschlagen.\n";
     int extraOk = 0, extraFailed = 0;  // Temp/System: benutzte Dateien bleiben normal liegen, zaehlt nicht als Fehler
-    CleanExtras(dryRun, extraOk, extraFailed);
-    if (!dryRun && (extraOk || extraFailed)) std::cout << "Temp/System: " << extraOk << " Eintraege geloescht, " << extraFailed << " in Benutzung.\n";
+    CleanPaths(extras, true, extraOk, extraFailed);
+    if (extraOk || extraFailed) std::cout << "Temp/System: " << extraOk << " Eintraege geloescht, " << extraFailed << " in Benutzung.\n";
     // Nach der automatischen Bereinigung nachfragen, ob auch der Papierkorb geleert werden soll
-    if (autoMode && !dryRun && !permanent && ok > 0) AskEmptyRecycleBin(nullptr);
+    if (autoMode && !permanent && ok > 0) AskEmptyRecycleBin(nullptr);
     return failed ? 2 : 0;
 }
 

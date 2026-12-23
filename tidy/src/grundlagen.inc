@@ -18,6 +18,15 @@ static fs::path KnownFolder(const KNOWNFOLDERID& id) {
     return result;
 }
 
+// Inhalt eines Ordners, ohne Ausnahme bei einem Lesefehler. (Eine Range-for-Schleife ueber fs::directory_iterator wirft beim Weitergehen,
+// wenn der Ordner waehrenddessen verschwindet; der error_code gilt dort nur fuer das Oeffnen.)
+static std::vector<fs::directory_entry> DirEntries(const fs::path& dir) {
+    std::vector<fs::directory_entry> v;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) v.push_back(*it);
+    return v;
+}
+
 // Programme aus dem Systemordner immer mit vollem Pfad starten: Ein blosser Name wuerde zuerst im Ordner des Programms
 // (z. B. Downloads) gesucht, und dort koennte jemand eine eigene powershell.exe oder notepad.exe ablegen.
 static std::wstring SystemFile(const wchar_t* rel) {

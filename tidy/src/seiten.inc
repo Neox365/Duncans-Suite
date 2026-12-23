@@ -144,29 +144,41 @@ static std::atomic<bool> g_listLoading{false};
 
 // Dateien in Dokumenten, Bildern, Videos, Musik und auf dem Desktop (nur Groesse und Pfad, nichts wird gelesen), soweit eine Download-Datei
 // gleich gross ist. Cloud-Platzhalter (OneDrive "nur online") werden ausgelassen, damit nichts heruntergeladen wird.
+// Groesse und Attribute kommen direkt aus der Ordnerauflistung (FindFirstFileEx); jede Datei einzeln abzufragen war gut zehnmal so langsam.
 static std::vector<dupes::File> CollectReferenceFiles(const std::set<unsigned long long>& wantedSizes, const fs::path& downloads, const std::function<bool()>& cancelled) {
     std::vector<dupes::File> out;
     size_t seen = 0;
+    const std::wstring dl = downloads.wstring();
+    auto inDownloads = [&](const std::wstring& d) {  // Downloads liegt ggf. unter einem der Ordner
+        return !dl.empty() && _wcsnicmp(d.c_str(), dl.c_str(), dl.size()) == 0 && (d.size() == dl.size() || d[dl.size()] == L'\\');
+    };
     for (const KNOWNFOLDERID* id : {&FOLDERID_Documents, &FOLDERID_Pictures, &FOLDERID_Videos, &FOLDERID_Music, &FOLDERID_Desktop}) {
-        const fs::path root = KnownFolder(*id);
-        std::error_code ec;
-        if (root.empty() || !fs::is_directory(root, ec)) continue;
-        if (_wcsicmp(root.c_str(), downloads.c_str()) == 0) continue;
-        fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
-        for (; !ec && it != end; it.increment(ec)) {
-            if (cancelled() || ++seen > 400000) return out;
-            if (!it->is_regular_file(ec) || it->is_symlink(ec)) continue;
-            const std::wstring p = it->path().wstring();
-            if (_wcsnicmp(p.c_str(), downloads.c_str(), downloads.wstring().size()) == 0) continue;   // Downloads liegt ggf. unter einem dieser Ordner
-            WIN32_FILE_ATTRIBUTE_DATA a;
-            if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a)) continue;
-            if (a.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN)) continue;
-            const unsigned long long size = (static_cast<unsigned long long>(a.nFileSizeHigh) << 32) | a.nFileSizeLow;
-            if (!wantedSizes.count(size)) continue;
-            dupes::File f;
-            f.path = p;
-            f.size = size;
-            out.push_back(std::move(f));
+        const std::wstring root = KnownFolder(*id).wstring();
+        if (root.empty()) continue;
+        std::vector<std::wstring> stack{root};
+        while (!stack.empty()) {
+            const std::wstring dir = std::move(stack.back());
+            stack.pop_back();
+            if (inDownloads(dir)) continue;
+            WIN32_FIND_DATAW fd;
+            HANDLE f = FindFirstFileExW(LongPath(dir + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+            if (f == INVALID_HANDLE_VALUE) continue;
+            do {
+                if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+                if (cancelled() || ++seen > 400000) { FindClose(f); return out; }
+                const DWORD a = fd.dwFileAttributes;
+                if (a & FILE_ATTRIBUTE_DIRECTORY) {  // Verknuepfungen (Junction, Symlink) nie verfolgen; OneDrive-Ordner tragen zwar auch eine Markierung, sind aber echte Ordner
+                    if (!(a & FILE_ATTRIBUTE_REPARSE_POINT) || !IsReparseTagNameSurrogate(fd.dwReserved0)) stack.push_back(dir + L"\\" + fd.cFileName);
+                    continue;
+                }
+                if (a & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN)) continue;
+                dupes::File e;
+                e.size = (static_cast<unsigned long long>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+                if (!wantedSizes.count(e.size)) continue;
+                e.path = dir + L"\\" + fd.cFileName;
+                out.push_back(std::move(e));
+            } while (FindNextFileW(f, &fd));
+            FindClose(f);
         }
     }
     return out;
@@ -237,7 +249,13 @@ static void PopulateList() {
     ++g_listGen;  // laufende Auflistungen anderer Seiten verwerfen
     if (g_page == kAutoPage) { PopulateAutostart(); return; }
     if (g_page == kBrowserPage) { g_aScroll = 0; StartBrowserScan(g_main); UpdateAutoScroll(); return; }
-    if (g_page == kUninstPage) { g_aScroll = 0; StartUninstScan(g_main); UpdateAutoScroll(); return; }
+    if (g_page == kUninstPage) {
+        g_aScroll = 0;
+        if (g_unin.empty() || UninstStamp() != g_uninStamp) StartUninstScan(g_main);  // sonst die schon gelesene Liste zeigen
+        FilterAutostart();
+        UpdateAutoScroll();
+        return;
+    }
     if (g_page == kDrivePage) { g_aScroll = 0; StartDriveScan(g_main); UpdateAutoScroll(); return; }
     const int cat = PageCat(g_page);
     if (cat < 0) return;
@@ -254,9 +272,12 @@ static void ScanAllAsync(HWND h) {
         CatStat local[CAT_N];
         std::unordered_map<std::wstring, unsigned long long> sizes, part[CAT_N];
         {   // die vier Kategorien gleichzeitig scannen (jede in einem eigenen Thread, eigene Groessen-Tabelle)
+            auto scan = [&](int c) {  // eine Ausnahme darf den Thread nicht verlassen, sonst endet das ganze Programm
+                try { local[c] = ScanCategory(c, &part[c]); } catch (...) {}
+            };
             std::vector<std::thread> th;
-            for (int c = 1; c < CAT_N; ++c) th.emplace_back([&, c] { local[c] = ScanCategory(c, &part[c]); });
-            local[0] = ScanCategory(0, &part[0]);
+            for (int c = 1; c < CAT_N; ++c) th.emplace_back(scan, c);
+            scan(0);
             for (auto& t : th) t.join();
             for (int c = 0; c < CAT_N; ++c) sizes.merge(part[c]);
         }
@@ -1104,7 +1125,7 @@ static void PaintWindow(HWND h) {
         static const wchar_t* kSetText[kSettings] = {
             L"Startet beim Anmelden unsichtbar im System-Tray (neben der Uhr).",
             L"X minimiert in den Tray. Beenden über „Beenden“ oder Rechtsklick auf das Symbol.",
-            L"Räumt Downloads im gewählten Intervall auf (erst in den Papierkorb, kleine Dateien ausnehmbar). Optional auch Temp-Dateien und Caches.",
+            L"Fragt im gewählten Intervall und räumt Downloads in den Papierkorb (kleine Dateien ausnehmbar). Optional auch Temp-Dateien und Caches.",
             L"Aus = dunkles Design (wie bisher), an = helles Design. Der Wechsel gilt sofort.",
             L"Der Besen in der Kopfzeile fegt beim Start und beim Aufräumen.",
             L"Findet doppelte Downloads. Deine Dateien in anderen Ordnern bleiben immer unberührt.",

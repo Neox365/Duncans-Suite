@@ -1,15 +1,15 @@
 ﻿// Download-Cleaner.cpp  ("Duncan's Tidy")
 // Raeumt Downloads, Temp, Papierkorb und Systemdateien auf. Ohne Argumente oeffnet sich das Fenster
-// (Sidebar mit Kategorien); mit --auto laeuft der stille 30-Tage-Check fuer den Downloads-Ordner.
+// (Sidebar mit Kategorien); mit --auto laeuft der 30-Tage-Check fuer den Downloads-Ordner (still, bis etwas dran ist; dann mit Rueckfrage).
 //
 // Kompilieren (Developer Command Prompt fuer Visual Studio):  siehe Release.ps1
 //
 // Start:
 //   (ohne Argumente)  Fenster
-//   --auto            stiller 30-Tage-Check (fuer die geplante Aufgabe)
+//   --auto            30-Tage-Check mit Rueckfrage (fuer die geplante Aufgabe)
 //   --dry-run         zeigt nur an, was geloescht wuerde (Konsole)
 //   --permanent       loescht endgueltig statt in den Papierkorb
-//   --force           ignoriert die 30-Tage-Pruefung
+//   --force           ignoriert die 30-Tage-Pruefung und fragt nicht nach
 
 #define NOMINMAX
 #include <windows.h>
