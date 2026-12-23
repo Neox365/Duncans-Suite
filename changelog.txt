@@ -5,6 +5,16 @@
 # (tools\PublishModule.ps1 lädt diese Datei bei jedem Programm-Release hoch).
 
 [DuncansEqualizer.exe]
+## 0.32.1 | 2026-12-23
+- Neu: Hinweis, wenn die Beispiel-Einstellung von Equalizer APO noch aktiv ist. Sie macht den Ton etwa 6 dB leiser, auch bei ausgeschaltetem Equalizer. „Ausschalten“ behebt das; danach ist der Ton entsprechend lauter.
+- Fix: Die automatische Absenkung richtet sich nach der wirklich lautesten Stelle. Eigene Filter und der Schritte-Modus übersteuern nicht mehr, Bass und Sprache zusammen sind rund 3 dB lauter.
+- Fix: Klangregler wirken nicht mehr auf das Mikrofon und Mikrofonfilter nicht mehr auf den Kopfhörerausgang desselben Geräts.
+- Fix: Raumklang funktioniert auch, wenn das Ausgabegerät nicht mit 48 kHz läuft.
+- Fix: „Mit Administratorrechten übernehmen“ behält AutoEq, eigene Filter und Preamp. Lässt sich nur das Plugin nicht einrichten, wird alles andere trotzdem übernommen.
+- Fix: „Ohne Raumklang“ verstellt das Kopfmodell nicht mehr, und neue Profile sind sofort sichtbar.
+- Fix: Das Profil wechselt nicht mehr automatisch, solange ein Menü, Fenster oder Test offen ist.
+- Fix: Einstellungen und Profile gehen nicht mehr verloren, wenn der PC genau beim Speichern abstürzt.
+
 ## 0.32.0 | 2026-12-21
 - Geändert: „Geräte auswählen“, „Mit Windows starten“ und „Im Hintergrund weiterlaufen“ stehen jetzt im Menü „Optionen“ statt als Leiste unter den Profilen.
 - Entfernt: Bass-Fülle, Lautheit und Dialog in der Klang-Veredelung. Bass verstärken, Sprache klarer und Nachtmodus bleiben als einfache Schalter. Alte Profile laden ohne diese Effekte.
