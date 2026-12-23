@@ -61,6 +61,29 @@ DWORD WriteFileBytes(const std::wstring& path, const std::string& data)
     return err;
 }
 
+// Eigene Einstellungen und Profile: erst vollstaendig in eine zweite Datei schreiben, dann austauschen. Bricht der PC mittendrin ab
+// oder klappt etwas nicht, bleibt die bisherige Datei, wie sie war. Nicht fuer den Ordner von Equalizer APO: dort sind neue Dateien nicht immer erlaubt.
+bool ReplaceFileBytes(const std::wstring& path, const std::string& data)
+{
+    const std::wstring tmp = path + L".tmp";
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    DWORD written = 0;
+    bool ok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &written, nullptr) && written == data.size();
+    ok = ok && FlushFileBuffers(h);                 // sonst koennte nach einem Stromausfall der neue Name auf leeren Inhalt zeigen
+    ok = CloseHandle(h) && ok;
+    bool moved = false;
+    for (int i = 0; ok && !moved && i < 4; ++i)     // Virenscanner oder Suche halten die Datei manchmal ganz kurz fest
+    {
+        if (i) Sleep(15);
+        moved = MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    }
+    if (!moved)
+        DeleteFileW(tmp.c_str());
+    return moved;
+}
+
 bool DirExists(const std::wstring& p)
 {
     const DWORD a = GetFileAttributesW(p.c_str());
@@ -688,7 +711,7 @@ bool SaveSettings(const Settings& s, const std::wstring& path)
             t += "extra=" + l + "\r\n";
             ++n;
         }
-    return WriteFileBytes(path, t) == 0;
+    return ReplaceFileBytes(path, t);
 }
 
 bool LoadSettings(Settings& s, const std::wstring& path)
@@ -1188,7 +1211,7 @@ bool SaveProfiles(const std::vector<Profile>& list, int active, const std::wstri
         t += "active=" + ToUtf8(list[static_cast<size_t>(active)].name) + "\r\n";
     for (const Profile& p : list)
         t += ProfileBlock(p, true);
-    return WriteFileBytes(path, t) == 0;
+    return ReplaceFileBytes(path, t);
 }
 
 std::string ProfileToText(const Profile& p)
