@@ -201,6 +201,13 @@
 
 
 [DuncansTidy.exe]
+## 2.0.2 | 2026-12-23
+- Fix: „Deinstallieren“ auf der Seite Programme startet wieder das Deinstallationsprogramm. Bisher kam oft „konnte nicht gestartet werden“.
+- Fix: Das automatische Aufräumen fragt jetzt wirklich vorher und nennt Anzahl und Größe. „Nein“ löscht nichts und fragt erst nach dem eingestellten Intervall wieder.
+- Fix: Passt eine Datei nicht in den Papierkorb, fragt Windows nach, statt sie still endgültig zu löschen.
+- Fix: „Sicher löschen“ überschreibt keine Dateien mehr, die gleichzeitig an einer anderen Stelle liegen (Hardlinks, zum Beispiel aus Entwickler-Caches).
+- Fix: Ein Lesefehler beim Scannen beendet das Programm nicht mehr.
+- Geändert: Die Suche nach doppelten Downloads ist deutlich schneller, und die Programmliste wird nur noch neu gelesen, wenn sich etwas geändert hat.
 ## 2.0.1 | 2026-12-21
 - Neu: Schnellerer Start: die vier Bereiche werden gleichzeitig gescannt, die Programmliste wird erst beim Öffnen der Seite gelesen.
 ## 2.0.0 | 2026-12-21
