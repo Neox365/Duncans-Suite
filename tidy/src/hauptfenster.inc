@@ -3,7 +3,7 @@
 constexpr UINT WM_TRAY = WM_APP + 11, WM_SHOW_FROM_OTHER = WM_APP + 10;
 constexpr UINT kTrayId = 1, kTrayOpen = 300, kTrayExit = 301, kTrayQuick = 302;
 constexpr UINT WM_QUICK_DONE = WM_APP + 15;  // wParam = Anzahl geloeschter Eintraege
-static std::atomic<bool> g_quickBusy{false};
+
 static std::atomic<unsigned long long> g_quickFreed{0};
 
 static NOTIFYICONDATAW TrayData(HWND h) {
@@ -47,6 +47,7 @@ static void TrayRemove(HWND h) {
 }
 
 static void RestoreFromTray(HWND h) {
+    g_exitWhenDone = false;   // wer das Fenster wieder holt, will nicht mehr beenden
     TrayRemove(h);
     ShowWindow(h, IsIconic(h) ? SW_RESTORE : SW_SHOW);
     SetForegroundWindow(h);
@@ -64,8 +65,8 @@ static void AnalyzePath(HWND h, std::wstring path) {
         AppBox(h, L"Dieser Ordner wurde nicht gefunden oder ist nicht lesbar.", kApp, MB_OK | MB_ICONWARNING);
         return;
     }
-    if (g_busy || g_updating) {
-        AppBox(h, L"Die Analyse läuft noch. Bitte einen Moment warten.", kApp, MB_OK | MB_ICONINFORMATION);
+    if (g_busy) {
+        AppBox(h, L"Die Bereinigung läuft noch. Bitte einen Moment warten.", kApp, MB_OK | MB_ICONINFORMATION);
         return;
     }
     SetPage(h, kDrivePage);  // dort steht waehrend der Suche "Suche groesste Dateien auf ..."
@@ -75,20 +76,37 @@ static void AnalyzePath(HWND h, std::wstring path) {
 // Schnell-Reinigung aus dem Tray: Temp und Systemdateien (endgueltig, Schutzliste gilt, benutzte Dateien bleiben); das Ergebnis meldet eine Sprechblase
 static void QuickCleanAsync(HWND h) {
     if (g_busy || g_quickBusy.exchange(true)) return;
-    Bg([h] {
+    g_stopClean = false;
+    g_quickFreed = 0;
+    auto ok = std::make_shared<int>(0);
+    Bg([ok] {
         auto items = ListItems(CAT_TEMP);
         auto sys = ListItems(CAT_SYS);
         items.insert(items.end(), sys.begin(), sys.end());
-        int ok = 0;
-        unsigned long long freed = 0;
         for (const auto& p : items) {
+            if (g_stopClean) break;
             const unsigned long long sz = PathSize(p);
-            if (DeleteEntry(p, true)) { ++ok; freed += sz; }
+            if (DeleteEntry(p, true)) { ++*ok; g_quickFreed += sz; }
         }
-        g_quickFreed = freed;
+    }, [h, ok] {
         g_quickBusy = false;
-        PostMessageW(h, WM_QUICK_DONE, (WPARAM)ok, 0);
+        PostMessageW(h, WM_QUICK_DONE, (WPARAM)*ok, 0);
     });
+}
+
+// Beenden (Knopf, Tray-Menue, X). Laeuft gerade eine Bereinigung, wird sie sauber angehalten: die aktuelle Datei noch fertig, ein beendeter Explorer
+// wieder gestartet; das Fenster schliesst sich mit WM_CLEAN_DONE bzw. WM_QUICK_DONE von selbst.
+static void RequestExit(HWND h) {
+    if (g_busy && g_ultraStart.load()) {  // Windows-Aktionen (DISM ...) laufen in einem eigenen Prozess und lassen sich nicht anhalten
+        if (AppBox(h, L"Windows räumt gerade noch selbst auf (Komponentenspeicher, Schattenkopien, Ereignisprotokolle).\n\nWenn du Tidy jetzt beendest, läuft das im Hintergrund zu Ende. Du siehst dann nur das Ergebnis nicht mehr.\n\nTidy trotzdem beenden?",
+                   kApp, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) DestroyWindow(h);
+        return;
+    }
+    if (!g_busy && !g_quickBusy) { DestroyWindow(h); return; }
+    g_exitWhenDone = true;
+    g_stopClean = true;
+    if (!g_busy) ShowWindow(h, SW_HIDE);   // die Schnell-Reinigung hat keine Anzeige im Fenster
+    InvalidateRect(h, nullptr, FALSE);
 }
 
 static void ShowTrayMenu(HWND h) {
@@ -104,7 +122,7 @@ static void ShowTrayMenu(HWND h) {
     DestroyMenu(menu);
     if (cmd == (int)kTrayOpen) RestoreFromTray(h);
     else if (cmd == (int)kTrayQuick) QuickCleanAsync(h);
-    else if (cmd == (int)kTrayExit) DestroyWindow(h);
+    else if (cmd == (int)kTrayExit) RequestExit(h);
 }
 
 // Design wechseln: Titelleiste, Listen und alle Steuerelemente auf die neue Palette umstellen
@@ -166,17 +184,24 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     switch (m) {
     case WM_CLOSE:
-        if (g_trayOnClose && !g_updating) {  // X minimiert in den Tray statt zu beenden
+        if (g_trayOnClose) {  // X minimiert in den Tray statt zu beenden
             ShowWindow(h, SW_HIDE);
             TrayAdd(h, true);
-            return 0;
+        } else {
+            RequestExit(h);
         }
-        break;
+        return 0;
     case WM_TRAY:
         if (l == WM_LBUTTONUP || l == WM_LBUTTONDBLCLK) RestoreFromTray(h);
         else if (l == WM_RBUTTONUP) ShowTrayMenu(h);
         return 0;
     case WM_QUICK_DONE:
+        RecordFreed(g_quickFreed);
+        if (g_exitWhenDone) { DestroyWindow(h); return 0; }
+        if (IsWindowVisible(h)) {  // Fenster inzwischen geoeffnet: Zahlen und Liste sind veraltet
+            ScanAllAsync(h);
+            if (IsCleanPage(g_page) && g_page != kBrowserPage) PopulateList();
+        }
         if (g_trayShown) {
             NOTIFYICONDATAW nid = TrayData(h);
             nid.uFlags = NIF_INFO;
@@ -205,7 +230,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         btn(L"Jetzt aufräumen", ID_CLEAN);
         btn(L"Alle / Keine", ID_TOGGLE, false);
         btn(L"Schutzliste", ID_PROTECT, false);
-        btn(L"Update verfügbar", ID_UPDATE, false);
+
         btn(L"Details (Admin)", ID_ADMIN, false);
 
         g_main = h;
@@ -239,8 +264,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SetPage(h, 0);
         ScanAllAsync(h);
         // Keine eigene Update-Pruefung mehr beim Start: Duncan's Suite prueft zentral alle Module (Tidy liest dort seine Version aus der EXE).
-        PostMessageW(h, WM_SHOW_WHATSNEW, 0, 0);
-        // Der Fege-Effekt startet erst, wenn das Fenster sichtbar ist (RunWindow); Analyse und Update-Pruefung laufen schon
+        // Der Fege-Effekt startet erst, wenn das Fenster sichtbar ist (RunWindow); die Analyse laeuft schon
         return 0;
     }
     case WM_ACTIVATE: {  // Schutzliste im Editor geaendert? Dann Liste neu aufbauen
@@ -263,9 +287,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         {
             std::lock_guard<std::mutex> lk(g_statMx);
             r = std::move(g_listTmp);
+            g_listTmp.cat = -1;   // abgeholt: eine zweite Meldung darf die Liste nicht leer ueberschreiben
         }
-        if (r.gen != g_listGen || r.cat != PageCat(g_page)) return 0;  // veraltet: inzwischen andere Seite oder neuer Scan
+        if (r.cat < 0 || r.gen != g_listGen || r.cat != PageCat(g_page)) return 0;  // veraltet: inzwischen andere Seite oder neuer Scan
         g_listLoading = false;
+        g_listFailed = r.failed;
         g_items = std::move(r.items);
         g_itemGroup = std::move(r.groups);
         BuildGroupCards(r.cat, false);
@@ -292,7 +318,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_UNINSTALL: {
         const int idx = (int)w;
-        if (idx < 0 || idx >= (int)g_unin.size() || g_busy || g_updating) return 0;
+        if (idx < 0 || idx >= (int)g_unin.size() || g_busy) return 0;
         const std::wstring cmd = g_unin[idx].uninst;  // vor der Rueckfrage merken: waehrend sie offen ist, kann die Liste neu eingelesen werden
         const std::wstring q = L"„" + g_unin[idx].name + L"“ deinstallieren?\n\nDas Deinstallationsprogramm des Programms wird gestartet. Dort kannst du noch abbrechen.";
         if (AppBox(h, q.c_str(), kApp, MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
@@ -320,13 +346,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         {
             RECT cr;
             GetClientRect(h, &cr);
-            int lx = (int)((short)LOWORD(l) / g_ui), ly = (int)((short)HIWORD(l) / g_ui), lh = (int)(cr.bottom / g_ui);
-            int hot = 0;   // Die Versionszeile ist kein Link mehr: Ueber-Informationen stehen in der Suite (Fusszeile)
-            if (hot != g_linkHot) {
-                g_linkHot = hot;
-                RECT r{0, D(lh - 54), D(kSideW), cr.bottom};
-                InvalidateRect(h, &r, FALSE);
-            }
+            int lx = (int)((short)LOWORD(l) / g_ui), ly = (int)((short)HIWORD(l) / g_ui);
+
             POINT ip{(LONG)lx, (LONG)ly};
             const int mh = ModeSegAt(ip);
             if (mh != g_modeHot) {
@@ -374,7 +395,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_SETCURSOR:
-        if ((g_linkHot || g_infoHot || g_modeHot || g_setHot >= 0) && LOWORD(l) == HTCLIENT) { SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32649))); return TRUE; }
+        if ((g_infoHot || g_modeHot || g_setHot >= 0) && LOWORD(l) == HTCLIENT) { SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32649))); return TRUE; }
         break;
     case WM_MOUSELEAVE:
         if (g_modeHot) {
@@ -384,13 +405,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (g_infoHot) {
             g_infoHot = false;
             InvalidateRect(h, nullptr, FALSE);
-        }
-        if (g_linkHot) {
-            g_linkHot = 0;
-            RECT cr;
-            GetClientRect(h, &cr);
-            RECT r{0, cr.bottom - D(54), D(kSideW), cr.bottom};
-            InvalidateRect(h, &r, FALSE);
         }
         if (g_setHot != -1) {
             const RECT& t = g_setRow[g_setHot];
@@ -406,7 +420,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_LBUTTONDOWN:
-        if (IsCleanPage(g_page) && !g_busy && !g_updating && !g_listLoading) {  // Reiter von "Aufraeumen"
+        if (IsCleanPage(g_page) && !g_busy && !g_listLoading) {  // Reiter von "Aufraeumen"
             const POINT tp{(LONG)((short)LOWORD(l) / g_ui), (LONG)((short)HIWORD(l) / g_ui)};
             for (int i = 0; i < 4; ++i) {
                 const RECT tr = TabRect(i);
@@ -416,16 +430,16 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 }
             }
         }
-        if (g_modeHot && !g_busy && !g_updating && !g_listLoading) {  // Umschalter Standard | Ultra-Tiefenreinigung
+        if (g_modeHot && !g_busy && !g_listLoading) {  // Umschalter Standard | Ultra-Tiefenreinigung
             const int want = g_modeHot - 1;   // 0 Standard, 1 Ultra
             if (want != (DeepOn() ? 1 : 0)) SetMode(h, want);
             return 0;
         }
-        if (g_infoHot && !g_updating) {  // Klick aufs Info-Symbol zeigt denselben Text wie der Tooltip
+        if (g_infoHot) {  // Klick aufs Info-Symbol zeigt denselben Text wie der Tooltip
             AppBox(h, PageInfo(), kPageName[g_page], MB_OK | MB_ICONINFORMATION);
             return 0;
         }
-        if (g_page == kSettingsPage && g_setHot >= 0 && !g_updating) {
+        if (g_page == kSettingsPage && g_setHot >= 0) {
             if (g_setHot == kSetAutoRow) {  // Klick auf eines der beiden Auswahlfelder statt auf den Schalter
                 RECT pa, pb, pc;
                 SettingPills(g_setRow[kSetAutoRow], pa, pb, pc);
@@ -472,12 +486,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_TIMER:
         if (w == ID_ANIM) TickAnim(h);
         else if (w == ID_TRAYRETRY) { if (g_trayWanted && !g_trayShown) TrayAdd(h, false); else KillTimer(h, ID_TRAYRETRY); }
-        else if (w == ID_UPDT) {  // Fortschrittsbalken des Updates nachzeichnen
-            RECT cr;
-            GetClientRect(h, &cr);
-            RECT banner{D(kSideW), 0, cr.right, D(kHeaderH)};
-            InvalidateRect(h, &banner, FALSE);
-        }
+
         return 0;
     case WM_CLEAN_TICK:
         InvalidateRect(h, nullptr, FALSE);
@@ -490,8 +499,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         { std::lock_guard<std::mutex> lk(g_jobMx); g_curName.clear(); }
         int cat = (int)l, ok = g_resOk, failed = g_resFail;
         unsigned long long freed = g_resFreed;
-        if ((cat == CAT_DL && w) || dlOpt) MarkCleaned();  // Zaehler nur zuruecksetzen, wenn alles geleert wurde
+        if (((cat == CAT_DL && w) || dlOpt) && !g_stopClean) MarkCleaned();  // Zaehler nur zuruecksetzen, wenn alles geleert wurde
         RecordFreed(freed);
+        if (g_exitWhenDone) { DestroyWindow(h); return 0; }
         ShowWindow(GetDlgItem(h, ID_CLEAN), SW_SHOW);
         std::wstring skipList;
         { std::lock_guard<std::mutex> lk(g_jobMx);
@@ -526,23 +536,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if ((cat == CAT_DL || dlOpt) && ok > 0) AskEmptyRecycleBin(h);
         return 0;
     }
-    case WM_UPDATE_RESULT: {
-        KillTimer(h, ID_UPDT);
-        if (w) { PostQuitMessage(0); return 0; }  // installiert, die neue Version laeuft schon
-        g_updating = false;
-        std::wstring msg;
-        { std::lock_guard<std::mutex> lk(g_updMx); msg = g_updMsg; }
-        ShowWindow(GetDlgItem(h, ID_UPDATE), SW_SHOW);
-        InvalidateRect(h, nullptr, FALSE);
-        AppBox(h, msg.c_str(), L"Duncan's Tidy", MB_OK | MB_ICONERROR);
-        return 0;
-    }
     case WM_ADMIN_DONE:
         if (w) { if (g_page == kDrivePage) StartDriveScan(h); }
         else AppBox(h, L"Die Werte konnten nicht gelesen werden (Abfrage abgebrochen oder von Windows nicht gemeldet).", kApp, MB_OK | MB_ICONINFORMATION);
         return 0;
     case WM_TOP_FILES:
-        if (!g_busy && !g_updating) StartTopFiles(h, (wchar_t)w);
+        if (!g_busy) StartTopFiles(h, (wchar_t)w);
         return 0;
     case WM_ANALYZE_PATH: {  // Start mit --analyze <Ordner> (Explorer-Kontextmenue der Suite)
         const std::wstring p = g_pendingAnalyze;
@@ -568,7 +567,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_DRIVE_DONE: {
         {
             std::lock_guard<std::mutex> lk(g_statMx);
-            g_drv = std::move(g_drvTmp);
+            if (!g_drvTmp.empty()) g_drv = std::move(g_drvTmp);   // leer = ein zweiter Lauf hat das Ergebnis schon abgeholt
         }
         if (g_page == kDrivePage) {
             g_aScroll = 0;
@@ -581,7 +580,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_BROWSER_DONE: {
         {
             std::lock_guard<std::mutex> lk(g_statMx);
-            g_brow = std::move(g_browTmp);
+            if (!g_browTmp.empty()) g_brow = std::move(g_browTmp);
         }
         if (g_page == kBrowserPage) {
             g_aScroll = 0;
@@ -592,6 +591,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_SCAN_DONE:
+        if (g_scanAgain) ScanAllAsync(h);
         if (g_page == 0) LoadAutostart();
         if (!g_busy && !g_listLoading && (PageCat(g_page) >= 0 && PageCat(g_page) != CAT_BROWSER)) {  // Groessen sind jetzt bekannt
             BuildGroupCards(PageCat(g_page), true);
@@ -600,29 +600,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         InvalidateRect(h, nullptr, FALSE);
         return 0;
-    case WM_UPDATE_FOUND: {
-        std::wstring t = UpdateButtonText();
-        SetWindowTextW(GetDlgItem(h, ID_UPDATE), t.c_str());
-        Layout(h);  // Button passend zum Text verbreitern
-        ShowWindow(GetDlgItem(h, ID_UPDATE), SW_SHOW);
-        return 0;
-    }
-    case WM_SHOW_WHATSNEW: {  // nach einem Update einmalig die Neuerungen zeigen
-        std::string raw;
-        if (std::ifstream in{WhatsNewFile(), std::ios::binary}) raw.assign(std::istreambuf_iterator<char>(in), {});
-        if (!raw.empty()) {
-            std::error_code ec;
-            fs::remove(WhatsNewFile(), ec);
-            const std::wstring all = Utf8ToW(raw);
-            size_t nl = all.find(L'\n');
-            std::wstring ver = all.substr(0, nl);
-            while (!ver.empty() && ver.back() == L'\r') ver.pop_back();
-            const std::wstring notes = nl == std::wstring::npos ? L"" : all.substr(nl + 1);
-            ShowUpdateDialog(h, L"Update installiert", ver, notes.empty() ? std::wstring(L"Verbesserungen und Fehlerbehebungen.") : notes,
-                             L"Viel Spaß mit der neuen Version!", L"Los geht's", nullptr);
-        }
-        return 0;
-    }
     case WM_CTLCOLOREDIT: {
         HDC dc = (HDC)w;
         SetTextColor(dc, kText);
@@ -634,10 +611,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return TRUE;
     case WM_COMMAND: {
         int id = LOWORD(w);
-        if (g_updating) return 0;  // waehrend des Updates nichts anfassen
+
         if (g_busy && id != ID_EXIT) return 0;  // waehrend der Bereinigung nichts anderes anfassen
         if (id == ID_EXIT) {
-            DestroyWindow(h);
+            RequestExit(h);
         } else if (id == ID_MORE) {
             g_navMore = !g_navMore;
             if (!g_navMore && NavGrouped(g_page)) SetPage(h, 0);  // aktive Seite wuerde verschwinden: zurueck zur Uebersicht
@@ -647,16 +624,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         } else if (id >= ID_NAV0 && id < ID_NAV0 + kPages) {
             if (id == ID_NAV0 + 1 && IsCleanPage(g_page)) return 0;  // schon auf einem Reiter von "Aufraeumen"
             SetPage(h, id - ID_NAV0);
-        } else if (id == ID_UPDATE) {
-            if (ShowUpdateDialog(h, L"Update verfügbar", std::wstring(L"v") + kVersion + L"   →   v" + g_newVersion,
-                                g_notes.empty() ? std::wstring(L"Verbesserungen und Fehlerbehebungen.") : g_notes,
-                                L"Das Programm lädt das Update herunter, prüft es und startet danach automatisch neu.",
-                                L"Jetzt aktualisieren", L"Später")) {
-                ShowWindow(GetDlgItem(h, ID_UPDATE), SW_HIDE);  // an dieser Stelle der Kopfzeile zeichnet das Fenster den Balken
-                SetTimer(h, ID_UPDT, 100, nullptr);
-                DoUpdate(h);
-                InvalidateRect(h, nullptr, FALSE);
-            }
         } else if (id == ID_PROTECT) {
             EnsureWhitelistFile();
             ShowProtectDialog(h);  // Schutzliste im Programm bearbeiten (statt im Editor)
@@ -796,4 +763,3 @@ static bool OfferInstall() {
     ShellExecuteW(nullptr, L"open", dest.c_str(), nullptr, nullptr, SW_SHOW);
     return true;
 }
-

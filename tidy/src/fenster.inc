@@ -1,4 +1,4 @@
-﻿// fenster.inc - Ultra-Aktionen, Ueber-, Update-, Dateien- und Schutzlisten-Fenster, UI-Start (Teil von Download-Cleaner.cpp, wird dort eingebunden).
+﻿// fenster.inc - Ultra-Aktionen, Dateien- und Schutzlisten-Fenster, UI-Start (Teil von Download-Cleaner.cpp, wird dort eingebunden).
 // ---- Ultra-Aktionen: von Windows selbst ausgefuehrt, mit Administratorrechten (eine UAC-Abfrage) ----
 // Das Skript laeuft ueber -EncodedCommand (keine Datei, die vor dem Start veraendert werden koennte) und nutzt nur Programme aus dem Systemordner.
 enum { ULTRA_DISM = 1, ULTRA_VSS = 2, ULTRA_EVT = 4, ULTRA_WINOLD = 8 };
@@ -50,6 +50,7 @@ static int RunUltraActions(int mask, HWND owner) {
 
 static void StartClean(HWND h, std::vector<fs::path> items, bool permanent, bool all, int cat, std::vector<fs::path> recycle = {}) {
     g_busy = true;
+    g_stopClean = false;
     g_progDone = 0;
     g_progTotal = std::max<int>(1, (int)(items.size() + recycle.size()));
     g_resOk = 0;
@@ -69,15 +70,18 @@ static void StartClean(HWND h, std::vector<fs::path> items, bool permanent, bool
         if (restartExplorer) { KillExplorer(); Sleep(900); }
         auto last = std::chrono::steady_clock::now();
         for (const auto& [p, perm] : work) {
-            std::wstring name = ItemLabel(cat, p);
-            { std::lock_guard<std::mutex> lk(g_jobMx); g_curName = name; }
-            unsigned long long sz = PathSize(p);
-            bool ok = DeleteEntry(p, perm);
-            if (ok) { ++g_resOk; g_resFreed += sz; } else ++g_resFail;
-            {
-                std::lock_guard<std::mutex> lk(g_jobMx);
-                if (!ok && g_skipped.size() < 5) g_skipped.push_back(name);
-            }
+            if (g_stopClean) break;
+            try {
+                std::wstring name = ItemLabel(cat, p);
+                { std::lock_guard<std::mutex> lk(g_jobMx); g_curName = name; }
+                const unsigned long long sz = PathSize(p);
+                if (DeleteEntry(p, perm)) { ++g_resOk; g_resFreed += sz; }
+                else {
+                    ++g_resFail;
+                    std::lock_guard<std::mutex> lk(g_jobMx);
+                    if (g_skipped.size() < 5) g_skipped.push_back(name);
+                }
+            } catch (...) { ++g_resFail; }   // ein Fehler bei einem Eintrag haelt die uebrigen (und den Explorer-Neustart unten) nicht auf
             ++g_progDone;
             auto now = std::chrono::steady_clock::now();
             if (now - last > std::chrono::milliseconds(40)) {
@@ -86,7 +90,7 @@ static void StartClean(HWND h, std::vector<fs::path> items, bool permanent, bool
             }
         }
         if (restartExplorer) EnsureExplorer();
-        if (const int um = g_ultraMask.exchange(0)) {  // Ultra-Aktionen laufen nach dem Loeschen; DISM braucht mehrere Minuten
+        if (const int um = g_ultraMask.exchange(0); um && !g_stopClean) {  // Ultra-Aktionen laufen nach dem Loeschen; DISM braucht mehrere Minuten
             { std::lock_guard<std::mutex> lk(g_jobMx); g_curName = L"Windows-Komponentenspeicher, Schattenkopien und Ereignisprotokolle – das kann bis zu einer halben Stunde dauern, Tidy bitte offen lassen …"; }
             PostMessageW(h, WM_CLEAN_TICK, 0, 0);
             g_ultraStart = GetTickCount64();
@@ -94,6 +98,8 @@ static void StartClean(HWND h, std::vector<fs::path> items, bool permanent, bool
             g_ultraStart = 0;
             g_ultraDone = um;
         }
+    }, [=] {
+        g_ultraStart = 0;
         PostMessageW(h, WM_CLEAN_DONE, all ? 1 : 0, (LPARAM)cat);
     });
 }
@@ -103,16 +109,14 @@ static std::wstring DeepPreview(const std::vector<fs::path>& sys) {
     int cnt[kMaxGroups]{};
     unsigned long long bytes[kMaxGroups]{};
     std::vector<std::pair<int, fs::path>> misses;
-    {
+    for (const auto& p : sys) {
+        const int g = GroupOf(CAT_SYS, p);
+        if (g < 0 || g >= kMaxGroups) continue;
+        ++cnt[g];
         std::lock_guard<std::mutex> lk(g_statMx);
-        for (const auto& p : sys) {
-            const int g = GroupOf(CAT_SYS, p);
-            if (g < 0 || g >= kMaxGroups) continue;
-            ++cnt[g];
-            auto it = g_sizeCache.find(p.wstring());
-            if (it != g_sizeCache.end()) bytes[g] += it->second;
-            else misses.push_back({g, p});
-        }
+        auto it = g_sizeCache.find(p.wstring());
+        if (it != g_sizeCache.end()) bytes[g] += it->second;
+        else misses.push_back({g, p});
     }
     for (const auto& m : misses) bytes[m.first] += PathSize(m.second);  // nicht vermessene Eintraege nachmessen
     std::wstring out;
@@ -199,9 +203,13 @@ static void CloseBrowserGracefully(const wchar_t* exe) {
     }, (LPARAM)&ctx);
     for (int i = 0; i < 32 && IsRunning(exe); ++i) Sleep(250);
 }
-static int g_mbExtraH = 0;  // zusaetzliche Hoehe (px) fuer das naechste AppBox-Fenster, z. B. wenn die letzte Zeile sonst abgeschnitten wird
 static int ShowBrowserPrompt(HWND owner, const std::wstring& names);
+static std::atomic<bool> g_quickBusy{false};   // Schnell-Reinigung aus dem Tray laeuft
 static void DoClean(HWND h) {
+    if (g_quickBusy && g_page != kAutoPage) {
+        AppBox(h, L"Die Schnell-Reinigung läuft noch. Bitte einen Moment warten.", kApp, MB_OK | MB_ICONINFORMATION);
+        return;
+    }
     if (g_page == 0) {  // Optimieren: Temp und Systemdateien
         if (!g_scanned) {
             AppBox(h, L"Die Analyse läuft noch. Bitte einen Moment warten.", kApp, MB_OK | MB_ICONINFORMATION);
@@ -220,8 +228,7 @@ static void DoClean(HWND h) {
                          L") – endgültig" + TopPreview(items, CAT_TEMP) + L"\n • Systemdateien: " + std::to_wstring(s.count) + L" (" + FormatSize(s.bytes) +
                          L") – endgültig" + (DeepOn() ? std::wstring() : TopPreview(sys, CAT_SYS)) +
                          L"\n\nGeschützte Dateien (Schutzliste) bleiben erhalten. Temp- und Systemdateien lassen sich nicht wiederherstellen.";
-        if (DeepOn()) q += L"\n\nUltra-Tiefenreinigung – Systemdateien im Detail:" + DeepPreview(ListItems(CAT_SYS, true));
-        g_mbExtraH = 40;   // die Rueckfrage ist lang: etwas Luft, damit die letzte Zeile bei anderer Schrift/Sprache nicht abgeschnitten wird
+        if (DeepOn()) q += L"\n\nUltra-Tiefenreinigung – Systemdateien im Detail:" + DeepPreview(sys);
         if (AppBox(h, q.c_str(), L"Optimieren", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
         if (DeepOn()) AskExplorerReset(h, sys);
         items.insert(items.end(), sys.begin(), sys.end());
@@ -378,6 +385,15 @@ static void DrawDlgHeader(HDC dc, int W, int iconX = 28) {
     }
 }
 
+// Nutzbarer Bereich (ohne Taskleiste) des Bildschirms, auf dem near liegt; ohne sichtbares Fenster der Hauptbildschirm
+static RECT WorkArea(HWND near_) {
+    MONITORINFO mi{sizeof mi};
+    if (near_ && IsWindowVisible(near_) && GetMonitorInfoW(MonitorFromWindow(near_, MONITOR_DEFAULTTONEAREST), &mi)) return mi.rcWork;
+    RECT r{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &r, 0);
+    return r;
+}
+
 // Zeigt ein Fenster modal mittig ueber owner und laeuft, bis es sich schliesst (open wird dabei vom Fenster selbst zurueckgesetzt).
 // Die Fensterklasse wird beim ersten Aufruf registriert; ein erneutes Registrieren schlaegt harmlos fehl.
 static bool ShowModal(HWND owner, const wchar_t* cls, WNDPROC proc, const wchar_t* title, int lw, int lh, bool& open) {
@@ -392,15 +408,18 @@ static bool ShowModal(HWND owner, const wchar_t* cls, WNDPROC proc, const wchar_
     const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
     AdjustWindowRect(&r, style, FALSE);
     const bool free = !owner || !IsWindowVisible(owner);  // kein sichtbares Hauptfenster (Start, Tray, Kommandozeile): mittig auf dem Bildschirm, immer oben
-    RECT o;
-    if (free) SystemParametersInfoW(SPI_GETWORKAREA, 0, &o, 0);
-    else GetWindowRect(owner, &o);
+    const RECT wa = WorkArea(owner);
+    RECT o = wa;
+    if (!free) GetWindowRect(owner, &o);
     const int w = r.right - r.left, hgt = r.bottom - r.top;
+    // mittig, aber nie ueber den Bildschirmrand hinaus; passt es gar nicht, bleibt die linke obere Ecke sichtbar
+    const int x = std::max<int>(wa.left, std::min<int>(o.left + ((o.right - o.left) - w) / 2, wa.right - w));
+    const int y = std::max<int>(wa.top, std::min<int>(o.top + ((o.bottom - o.top) - hgt) / 2, wa.bottom - hgt));
     open = true;
-    HWND d = CreateWindowExW(WS_EX_DLGMODALFRAME | (free ? WS_EX_TOPMOST : 0), cls, title, style, o.left + ((o.right - o.left) - w) / 2,
-                             o.top + ((o.bottom - o.top) - hgt) / 2, w, hgt, free ? nullptr : owner, nullptr, GetModuleHandleW(nullptr), nullptr);
+    HWND d = CreateWindowExW(WS_EX_DLGMODALFRAME | (free ? WS_EX_TOPMOST : 0), cls, title, style, x, y, w, hgt, free ? nullptr : owner, nullptr,
+                             GetModuleHandleW(nullptr), nullptr);
     if (!d) { open = false; return false; }
-    if (!free) EnableWindow(owner, FALSE);
+    const bool wasOn = !free && !EnableWindow(owner, FALSE);   // schon gesperrt = ein zweiter Dialog liegt darunter: dann bleibt das Hauptfenster gesperrt
     ShowWindow(d, SW_SHOW);
     if (free) SetForegroundWindow(d);
     MSG msg{};
@@ -414,142 +433,11 @@ static bool ShowModal(HWND owner, const wchar_t* cls, WNDPROC proc, const wchar_
         if (open) DestroyWindow(d);
         PostQuitMessage((int)msg.wParam);
     }
-    if (!free) {
+    if (wasOn) {
         EnableWindow(owner, TRUE);
         SetForegroundWindow(owner);
     }
     return true;
-}
-
-// ---- Ueber-Fenster ----
-
-// ---- Update- und Neuigkeiten-Fenster (statt eines schlichten Meldungsfensters) ----
-constexpr int ID_UD_OK = 240, ID_UD_NO = 241;
-struct UpdDlg {
-    std::wstring title, sub, notes, hint, heading;
-    const wchar_t *okText = L"", *noText = nullptr;
-    bool result = false, open = false;
-};
-static UpdDlg g_ud;
-
-// "- Punkt" je Zeile wird zu "•  Punkt" mit Leerzeile dazwischen
-static std::wstring NotesToBullets(const std::wstring& notes) {
-    std::wstring out, line;
-    auto flush = [&] {
-        while (!line.empty() && (line.back() == L'\r' || line.back() == L' ')) line.pop_back();
-        size_t s = line.find_first_not_of(L" \t");
-        line = s == std::wstring::npos ? L"" : line.substr(s);
-        if (!line.empty() && (line[0] == L'-' || line[0] == L'*')) {
-            size_t t = line.find_first_not_of(L"-* \t");
-            line = t == std::wstring::npos ? L"" : line.substr(t);
-        }
-        if (!line.empty()) {
-            if (!out.empty()) out += L"\r\n";
-            out += L"•  " + line;
-        }
-        line.clear();
-    };
-    for (wchar_t c : notes) {
-        if (c == L'\n') flush();
-        else line.push_back(c);
-    }
-    flush();
-    return out;
-}
-
-static LRESULT CALLBACK UpdDlgProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    constexpr int kW = 500, kH = 520;
-    switch (m) {
-    case WM_CREATE: {
-        BOOL dark = g_dark;
-        DwmSetWindowAttribute(h, 20, &dark, sizeof dark);
-        const int by = kH - 74;
-        auto btn = [&](int id, const wchar_t* text, int x, int bw) {
-            HWND b = CreateWindowW(L"BUTTON", text, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, D(x), D(by), D(bw), D(46), h, (HMENU)(INT_PTR)id, nullptr, nullptr);
-            SetWindowSubclass(b, ButtonProc, (UINT_PTR)id, 0);
-        };
-        if (g_ud.noText) {
-            btn(ID_UD_NO, g_ud.noText, 28, 150);
-            btn(ID_UD_OK, g_ud.okText, kW - 28 - 270, 270);
-        } else {
-            btn(ID_UD_OK, g_ud.okText, (kW - 270) / 2, 270);
-        }
-        HWND ed = CreateWindowW(L"EDIT", NotesToBullets(g_ud.notes).c_str(), WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
-                                D(44), D(188), D(kW - 88), D(kH - 188 - 168), h, nullptr, nullptr, nullptr);
-        SendMessageW(ed, WM_SETFONT, (WPARAM)g_fList, TRUE);
-        SendMessageW(ed, EM_SETSEL, 0, 0);
-        SetWindowTheme(ed, ThemeName(), nullptr);
-        return 0;
-    }
-    case WM_ERASEBKGND:
-        return 1;
-    case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC screen = BeginPaint(h, &ps);
-        RECT cr;
-        GetClientRect(h, &cr);
-        HDC dc = CreateCompatibleDC(screen);
-        HBITMAP bmp = CreateCompatibleBitmap(screen, cr.right, cr.bottom);
-        HGDIOBJ old = SelectObject(dc, bmp);
-        FillRect(dc, &cr, g_bgBrush);
-        SetBkMode(dc, TRANSPARENT);
-        const int W = (int)std::ceil(cr.right / g_ui);
-        DrawDlgHeader(dc, W);
-        DrawFit(dc, g_fBig, RGB(255, 255, 255), 112, 26, W - 24, g_ud.title);
-        DrawFit(dc, g_fMed, kHdrSub, 112, 72, W - 24, g_ud.sub);
-        DrawTxt(dc, g_fMed, kText, 28, 140, g_ud.heading);
-        RECT card{28, 174, W - 28, kH - 150};
-        FillRound(dc, card, kCard, 16);
-        RECT hr{30, kH - 138, W - 30, kH - 84};  // Hinweis darf auf zwei Zeilen umbrechen
-        SelectObject(dc, g_fSm);
-        SetTextColor(dc, kMuted);
-        DrawTextW(dc, g_ud.hint.c_str(), -1, &hr, DT_WORDBREAK | DT_NOPREFIX);
-        ResetLogical(dc);
-        BitBlt(screen, 0, 0, cr.right, cr.bottom, dc, 0, 0, SRCCOPY);
-        SelectObject(dc, old);
-        DeleteObject(bmp);
-        DeleteDC(dc);
-        EndPaint(h, &ps);
-        return 0;
-    }
-    case WM_CTLCOLORSTATIC:  // das schreibgeschuetzte Textfeld meldet sich so
-    case WM_CTLCOLOREDIT: {
-        HDC dc = (HDC)w;
-        SetTextColor(dc, kText);
-        SetBkColor(dc, kCard);
-        return (LRESULT)g_cardBrush;
-    }
-    case WM_DRAWITEM:
-        DrawButton((const DRAWITEMSTRUCT*)l);
-        return TRUE;
-    case WM_COMMAND:
-        if (LOWORD(w) == ID_UD_OK) { g_ud.result = true; DestroyWindow(h); }
-        else if (LOWORD(w) == ID_UD_NO) DestroyWindow(h);
-        return 0;
-    case WM_CLOSE:
-        DestroyWindow(h);
-        return 0;
-    case WM_DESTROY:
-        g_ud.open = false;
-        return 0;
-    }
-    return DefWindowProcW(h, m, w, l);
-}
-
-// Zeigt das Fenster modal. Rueckgabe: true, wenn der "OK"-Knopf gedrueckt wurde.
-static bool ShowUpdateDialog(HWND owner, const std::wstring& title, const std::wstring& sub, const std::wstring& notes,
-                             const std::wstring& hint, const wchar_t* okText, const wchar_t* noText, const wchar_t* heading = nullptr) {
-    if (g_ud.open) return false;
-    g_ud.title = title;
-    g_ud.sub = sub;
-    g_ud.notes = notes;
-    g_ud.hint = hint;
-    g_ud.okText = okText;
-    g_ud.noText = noText;
-    g_ud.heading = heading ? heading : L"Das ist neu";
-    g_ud.result = false;
-    ShowModal(owner, L"DuncansTidyUpdDlg", UpdDlgProc, title.c_str(), 500, 520, g_ud.open);
-    return g_ud.result;
 }
 
 // ---- Fenster "Groesste Dateien": zweizeilige Karten (Name gross, Pfad klein), Klick zeigt die Datei im Explorer ----
@@ -1047,4 +935,3 @@ static void EnsureUi() {
     g_logo = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, D(40), D(40), 0);
     ApplyMenuTheme();
 }
-

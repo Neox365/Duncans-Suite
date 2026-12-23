@@ -179,19 +179,30 @@ constexpr int ID_MB_1 = 270, ID_MB_2 = 271, kMbW = 540, kMbTextW = 412;
 struct MsgDlg {
     std::wstring text, title;
     UINT flags = 0;
-    int result = IDOK, textH = 0, lh = 0;
+    int result = IDOK, needH = 0, textH = 0, lh = 0;   // needH: Hoehe des ganzen Textes, textH: davon sichtbar
+    HWND edit = nullptr;   // nur bei Texten, die hoeher als der Bildschirm waeren: Textfeld mit Bildlaufleiste
     bool open = false;
 };
-static MsgDlg g_md;
-// g_mbExtraH: siehe weiter oben (vor DoClean)
+static MsgDlg* g_mdNew = nullptr;   // Uebergabe an das neue Fenster; danach haelt jedes Fenster seine eigenen Daten (zwei Meldungen koennen gleichzeitig offen sein)
 
 static LRESULT CALLBACK MsgBoxProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    const UINT type = g_md.flags & 0xF;
+    if (m == WM_CREATE) SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)g_mdNew);
+    MsgDlg* const md = (MsgDlg*)GetWindowLongPtrW(h, GWLP_USERDATA);
+    if (!md) return DefWindowProcW(h, m, w, l);
+    const UINT type = md->flags & 0xF;
     switch (m) {
     case WM_CREATE: {
         BOOL dark = g_dark;
         DwmSetWindowAttribute(h, 20, &dark, sizeof dark);
-        const int by = g_md.lh - 70, bw = 130;
+        if (md->textH < md->needH) {
+            std::wstring t;
+            for (wchar_t c : md->text) { if (c == L'\n') t += L'\r'; t += c; }
+            md->edit = CreateWindowW(L"EDIT", t.c_str(), WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY, D(100), D(28), D(kMbTextW + 20), D(md->textH), h,
+                                     nullptr, nullptr, nullptr);
+            SendMessageW(md->edit, WM_SETFONT, (WPARAM)g_fList, TRUE);
+            SetWindowTheme(md->edit, ThemeName(), nullptr);
+        }
+        const int by = md->lh - 70, bw = 130;
         const bool yn = type == MB_YESNO;
         auto btn = [&](int id, const wchar_t* t, int x) {
             HWND c = CreateWindowW(L"BUTTON", t, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, D(x), D(by), D(bw), D(46), h, (HMENU)(INT_PTR)id, nullptr, nullptr);
@@ -218,7 +229,7 @@ static LRESULT CALLBACK MsgBoxProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         FillRect(dc, &cr, g_bgBrush);
         SetBkMode(dc, TRANSPARENT);
         SetLogical(dc);
-        const UINT icon = g_md.flags & 0xF0;
+        const UINT icon = md->flags & 0xF0;
         const wchar_t* glyph = icon == MB_ICONERROR ? L"\xEA39" : icon == MB_ICONWARNING ? L"\xE7BA" : icon == MB_ICONQUESTION ? L"\xE897" : L"\xE946";
         const COLORREF col = icon == MB_ICONERROR ? RGB(239, 68, 68) : icon == MB_ICONWARNING ? RGB(245, 158, 11) : icon == MB_ICONQUESTION ? RGB(168, 85, 247) : RGB(59, 130, 246);
         RECT badge{28, 28, 84, 84};
@@ -226,10 +237,12 @@ static LRESULT CALLBACK MsgBoxProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SelectObject(dc, g_fIconBig);
         SetTextColor(dc, RGB(255, 255, 255));
         DrawTextW(dc, glyph, -1, &badge, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        RECT tr{100, 28, 100 + kMbTextW, 28 + std::max(56, g_md.textH)};
-        SelectObject(dc, g_fNav);
-        SetTextColor(dc, kText);
-        DrawTextW(dc, g_md.text.c_str(), -1, &tr, DT_WORDBREAK | DT_NOPREFIX);
+        if (!md->edit) {
+            RECT tr{100, 28, 100 + kMbTextW, 28 + md->textH};
+            SelectObject(dc, g_fNav);
+            SetTextColor(dc, kText);
+            DrawTextW(dc, md->text.c_str(), -1, &tr, DT_WORDBREAK | DT_NOPREFIX);
+        }
         ResetLogical(dc);
         BitBlt(screen, 0, 0, cr.right, cr.bottom, dc, 0, 0, SRCCOPY);
         SelectObject(dc, old);
@@ -244,17 +257,33 @@ static LRESULT CALLBACK MsgBoxProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_COMMAND: {
         const int id = LOWORD(w);
         if (id == ID_MB_1 || id == ID_MB_2) {
-            g_md.result = id == ID_MB_1 ? (type == MB_YESNO ? IDYES : IDOK) : (type == MB_YESNO ? IDNO : IDCANCEL);
+            md->result = id == ID_MB_1 ? (type == MB_YESNO ? IDYES : IDOK) : (type == MB_YESNO ? IDNO : IDCANCEL);
             DestroyWindow(h);
         }
         return 0;
     }
+    case WM_CTLCOLORSTATIC: {  // das schreibgeschuetzte Textfeld meldet sich so
+        HDC dc = (HDC)w;
+        SetTextColor(dc, kText);
+        SetBkColor(dc, kBg);
+        return (LRESULT)g_bgBrush;
+    }
+    case WM_MOUSEWHEEL:
+        if (md->edit) SendMessageW(md->edit, m, w, l);
+        return 0;
+    case WM_KEYDOWN:   // Pfeile und Bild auf/ab blaettern im langen Text
+        if (md->edit && w >= VK_PRIOR && w <= VK_DOWN)
+            SendMessageW(md->edit, EM_SCROLL, w == VK_PRIOR ? SB_PAGEUP : w == VK_NEXT ? SB_PAGEDOWN : w == VK_UP ? SB_LINEUP : SB_LINEDOWN, 0);
+        return 0;
     case WM_CLOSE:
         DestroyWindow(h);
         return 0;
     case WM_DESTROY:
-        g_md.open = false;
+        md->open = false;
         return 0;
+    case WM_NCDESTROY:
+        SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+        break;
     }
     return DefWindowProcW(h, m, w, l);
 }
@@ -262,21 +291,29 @@ static LRESULT CALLBACK MsgBoxProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 static int AppBox(HWND owner, const wchar_t* text, const wchar_t* title, UINT flags) {
     EnsureUi();
     const UINT type = flags & 0xF;
-    g_md.text = text;
-    g_md.title = title ? title : kApp;
-    g_md.flags = flags;
-    g_md.result = type == MB_OK ? IDOK : type == MB_YESNO ? IDNO : IDCANCEL;  // Esc oder X
-    HDC mdc = GetDC(nullptr);  // Texthoehe vorab messen, damit das Fenster passt
+    MsgDlg md;
+    md.text = text;
+    md.title = title ? title : kApp;
+    md.flags = flags;
+    md.result = type == MB_OK ? IDOK : type == MB_YESNO ? IDNO : IDCANCEL;  // Esc oder X
+    HDC mdc = CreateCompatibleDC(nullptr);  // Texthoehe vorab messen, mit derselben Skalierung wie beim Zeichnen
+    SetLogical(mdc);
     HGDIOBJ of = SelectObject(mdc, g_fNav);
     RECT tr{0, 0, kMbTextW, 0};
     DrawTextW(mdc, text, -1, &tr, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
     SelectObject(mdc, of);
-    ReleaseDC(nullptr, mdc);
-    g_md.textH = tr.bottom + g_mbExtraH;  // Zusatzhoehe gilt auch fuer das Textfeld, sonst wuerde die letzte Zeile trotzdem abgeschnitten
-    g_mbExtraH = 0;
-    g_md.lh = 28 + std::max(56, g_md.textH) + 28 + 46 + 24;
-    ShowModal(owner, L"DuncansTidyMsgDlg", MsgBoxProc, g_md.title.c_str(), kMbW, g_md.lh, g_md.open);
-    return g_md.result;
+    DeleteDC(mdc);
+    constexpr int kFrame = 28 + 28 + 46 + 24;   // Raender und Knopfzeile
+    RECT fr{};
+    AdjustWindowRect(&fr, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE);
+    const RECT wa = WorkArea(owner);
+    const int maxText = (int)(((wa.bottom - wa.top) - (fr.bottom - fr.top)) / g_ui) - 24 - kFrame;   // mehr passt nicht auf den Bildschirm
+    md.needH = std::max(56, (int)tr.bottom + 2);
+    md.textH = std::min(md.needH, std::max(120, maxText));
+    md.lh = kFrame + md.textH;
+    g_mdNew = &md;
+    ShowModal(owner, L"DuncansTidyMsgDlg", MsgBoxProc, md.title.c_str(), kMbW, md.lh, md.open);
+    return md.result;
 }
 
 // ---- Browser-Abfrage: eigenes Fenster im Stil der App statt der Windows-MessageBox ----
@@ -359,4 +396,3 @@ static int ShowBrowserPrompt(HWND owner, const std::wstring& names) {
     ShowModal(owner, L"DuncansTidyBrowserDlg", BrowserPromptProc, kApp, kBpW, kBpH, g_bp.open);
     return g_bp.result;
 }
-

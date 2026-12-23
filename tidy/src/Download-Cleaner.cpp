@@ -27,13 +27,14 @@ using std::max;
 #include <iostream>
 #include <string>
 #include <ctime>
-#include <winhttp.h>
+
 #include <bcrypt.h>
 #include <thread>
 #include <mutex>
 #include <chrono>
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <set>
 #include <vector>
 #include <cmath>
@@ -62,7 +63,7 @@ using std::max;
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "msimg32.lib")
 #pragma comment(lib, "gdiplus.lib")
-#pragma comment(lib, "winhttp.lib")
+
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "uxtheme.lib")
 #pragma comment(lib, "comctl32.lib")
@@ -71,22 +72,24 @@ using std::max;
 
 namespace fs = std::filesystem;
 
-// Hintergrund-Thread, der keine Ausnahme nach aussen laesst: eine nicht abgefangene Ausnahme in einem Thread wuerde das ganze Programm beenden
-static void Bg(std::function<void()> fn) {
-    std::thread([fn = std::move(fn)] {
+// Hintergrund-Thread, der keine Ausnahme nach aussen laesst: eine nicht abgefangene Ausnahme in einem Thread wuerde das ganze Programm beenden.
+// done laeuft danach immer, auch wenn fn mit einem Fehler abbricht: dort gehoeren "laeuft"-Merker und die Fertig-Meldung hin, sonst bliebe die Anzeige haengen.
+static void Bg(std::function<void()> fn, std::function<void()> done = {}) {
+    auto run = [fn = std::move(fn), done] {
         try { fn(); } catch (...) {}
-    }).detach();
+        try { if (done) done(); } catch (...) {}
+    };
+    try { std::thread(std::move(run)).detach(); }
+    catch (...) { if (done) done(); }   // Windows gibt keinen Thread mehr her
 }
 
 static int AppBox(HWND owner, const wchar_t* text, const wchar_t* title, UINT flags);  // eigene MessageBox im App-Design (siehe unten)
-
-
 
 // Alles in einer Uebersetzungseinheit: die Teile unten werden der Reihe nach eingebunden (Reihenfolge wichtig).
 constexpr wchar_t kVersion[] = L"2.0.2";
 #include "grundlagen.inc"
 #include "reinigung.inc"
-#include "update.inc"
+#include "signatur.inc"
 #include "oberflaeche.inc"
 #include "autostart_laufwerke.inc"
 #include "programme.inc"
@@ -95,5 +98,3 @@ constexpr wchar_t kVersion[] = L"2.0.2";
 #include "dialoge.inc"
 #include "hauptfenster.inc"
 #include "start.inc"
-
-

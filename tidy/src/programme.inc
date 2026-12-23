@@ -102,7 +102,7 @@ static void StartUninstScan(HWND h) {
     g_uninStamp = UninstStamp();
     g_unin.clear();
     g_autoVis.clear();
-    Bg([h] {
+    Bg([] {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // fuer die Symbol-Ermittlung (SHGetFileInfo) in diesem Thread
         std::vector<AutoEntry> v;
         for (const auto& a : ReadInstalled(true)) {
@@ -125,6 +125,7 @@ static void StartUninstScan(HWND h) {
             g_uninTmp = std::move(v);
         }
         CoUninitialize();
+    }, [h] {
         g_uninLoading = false;
         PostMessageW(h, WM_UNINST_DONE, 0, 0);
     });

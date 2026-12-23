@@ -131,7 +131,8 @@ static void StartTopFilesAt(HWND h, std::wstring root, std::wstring label, bool 
     g_topRoot = root;
     g_topForgotten = forgotten;
     InvalidateRect(h, nullptr, FALSE);
-    Bg([h, root, label, forgotten] {
+    auto finished = std::make_shared<bool>(false);
+    Bg([root, label, forgotten, finished] {
         struct F { unsigned long long size; std::wstring path; FILETIME mt; };
         ULARGE_INTEGER cutoff{};
         {
@@ -205,6 +206,14 @@ static void StartTopFilesAt(HWND h, std::wstring root, std::wstring label, bool 
                                    : std::wstring(forgotten ? L"Größte, über 1 Jahr unberührt  ·  zusammen " : L"Die 20 größten  ·  zusammen ") + FormatSize(sum);
             g_topList = std::move(list);
         }
+        *finished = true;
+    }, [h, label, finished] {
+        if (!*finished) {
+            std::lock_guard<std::mutex> lk(g_topMx);
+            g_topTitle = L"Größte Dateien auf " + label;
+            g_topSub = L"Die Suche wurde durch einen Fehler unterbrochen.";
+            g_topList.clear();
+        }
         g_topBusy = false;
         PostMessageW(h, WM_TOP_DONE, 0, 0);
     });
@@ -232,8 +241,8 @@ static void StartDriveScan(HWND h);
 
 static void StartAdminHealth(HWND h) {
     if (g_adminBusy.exchange(true)) return;
-    Bg([h] {
-        bool ok = false;
+    auto ok = std::make_shared<bool>(false);
+    Bg([ok] {
         const fs::path out = StateFile().parent_path() / (L"health_" + std::to_wstring(GetTickCount64()) + L".tmp");
         { std::ofstream f{out}; }  // die Datei gehoert uns; das erhoehte Skript fuellt sie nur
         std::wstring q;
@@ -257,14 +266,15 @@ static void StartAdminHealth(HWND h) {
                 if (!raw.empty()) {
                     std::lock_guard<std::mutex> lk(g_adminMx);
                     g_adminRaw = std::move(raw);
-                    ok = true;
+                    *ok = true;
                 }
             }
         }
         std::error_code ec;
         fs::remove(out, ec);
+    }, [h, ok] {
         g_adminBusy = false;
-        PostMessageW(h, WM_ADMIN_DONE, ok ? 1 : 0, 0);
+        PostMessageW(h, WM_ADMIN_DONE, *ok ? 1 : 0, 0);
     });
 }
 
@@ -272,7 +282,7 @@ static void StartDriveScan(HWND h) {
     g_drv.clear();
     g_autoVis.clear();
     g_drvLoading = true;
-    Bg([h] {
+    Bg([] {
         std::string raw;
         {
             std::lock_guard<std::mutex> lk(g_adminMx);
@@ -373,6 +383,7 @@ static void StartDriveScan(HWND h) {
             std::lock_guard<std::mutex> lk(g_statMx);
             g_drvTmp = std::move(v);
         }
+    }, [h] {
         g_drvLoading = false;
         PostMessageW(h, WM_DRIVE_DONE, 0, 0);
     });
@@ -383,7 +394,7 @@ static void StartBrowserScan(HWND h) {
     g_brow.clear();
     g_autoVis.clear();
     g_browLoading = true;
-    Bg([h] {
+    Bg([] {
         ScanBrowsersCached(30000);  // frische Messung der Uebersicht wiederverwenden
         std::vector<AutoEntry> v;
         for (int b = 0; b < kBrowsers; ++b) {
@@ -438,6 +449,7 @@ static void StartBrowserScan(HWND h) {
             std::lock_guard<std::mutex> lk(g_statMx);
             g_browTmp = std::move(v);
         }
+    }, [h] {
         g_browLoading = false;
         PostMessageW(h, WM_BROWSER_DONE, 0, 0);
     });
@@ -623,4 +635,3 @@ static void FillExeInfo(AutoEntry& e, const std::wstring& path) {
     e.publisher = ei.publisher;
     e.impact = ei.size == 0 ? 0 : ei.size < (4ull << 20) ? 1 : ei.size < (40ull << 20) ? 2 : 3;
 }
-

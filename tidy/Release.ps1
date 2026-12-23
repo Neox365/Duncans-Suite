@@ -15,11 +15,11 @@ if (-not $vc) { throw 'Visual Studio (vcvars64.bat) nicht gefunden.' }
 # Versionsnummer in Quellcode und version.rc eintragen
 $cpp = Join-Path $root 'src\Download-Cleaner.cpp'
 (Get-Content $cpp -Raw -Encoding UTF8) -replace 'kVersion\[\] = L"[^"]*"', "kVersion[] = L`"$Version`"" |
-    Set-Content $cpp -Encoding UTF8
+    Set-Content $cpp -Encoding UTF8 -NoNewline   # sonst kaeme bei jedem Release eine Leerzeile dazu
 $four = ($Version + '.0.0.0').Split('.')[0..3] -join '.'
 $rc = Join-Path $root 'src\version.rc'
 (Get-Content $rc -Raw) -replace '(FILEVERSION|PRODUCTVERSION) [\d,]+', ('$1 ' + ($four -replace '\.', ',')) `
-    -replace '("(File|Product)Version", ")[\d.]+', ('${1}' + $four) | Set-Content $rc -Encoding ASCII
+    -replace '("(File|Product)Version", ")[\d.]+', ('${1}' + $four) | Set-Content $rc -Encoding ASCII -NoNewline
 
 $out = Join-Path $root 'release'
 New-Item -ItemType Directory -Force $out | Out-Null
@@ -53,15 +53,15 @@ Write-Host "Fertig. Dateien in $out :"; Get-ChildItem $out | Select-Object Name,
 if ($Publish) {
     $repo = 'Neox365/Duncans-Tidy-ToolSet'
     if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw 'GitHub-CLI (gh) nicht gefunden. Installieren mit: winget install GitHub.cli' }
-    gh auth status 2>&1 | Out-Null
+    cmd /c "gh auth status >nul 2>&1"   # ueber cmd: in PowerShell 5.1 bricht umgeleitete Fehlerausgabe das Skript ab
     if ($LASTEXITCODE -ne 0) { throw 'Nicht bei GitHub angemeldet. Einmalig ausfuehren: gh auth login' }
     $setup = "DuncansTidy-Setup-$Version.exe"
     $files = @('DuncansTidy.exe', 'DuncansTidy.exe.sha256', 'DuncansTidy.exe.sig', 'version.txt', 'changelog.txt', $setup) | ForEach-Object { Join-Path $out $_ }
     foreach ($f in $files) { if (-not (Test-Path $f)) { throw "Datei fehlt: $f" } }
     $body = "## Neu in v$Version`n`n" + ($lines -join "`n") + "`n`n## Installation`n" +
         "- **Neu hier?** ``$setup`` herunterladen und den Assistenten durchklicken. Keine Administrator-Rechte noetig.`n" +
-        "- **Schon installiert?** Das Programm aktualisiert sich selbst: Update-Button oben rechts.`n" +
-        "- Windows zeigt evtl. eine SmartScreen-Warnung (Weitere Informationen -> Trotzdem ausfuehren), weil die Datei nicht mit einem Zertifikat signiert ist. Updates im Programm werden zusaetzlich per Signatur geprueft.`n"
+        "- **Schon installiert?** Das Update kommt ueber Duncan's Suite.`n" +
+        "- Windows zeigt evtl. eine SmartScreen-Warnung (Weitere Informationen -> Trotzdem ausfuehren), weil die Datei nicht mit einem Zertifikat signiert ist. Die Suite prueft Updates zusaetzlich per Signatur.`n"
     $notesFile = Join-Path $env:TEMP "tidy_release_notes_$Version.md"
     [IO.File]::WriteAllText($notesFile, $body, (New-Object Text.UTF8Encoding $false))
     gh release create "v$Version" @files --repo $repo --title "v$Version" --notes-file $notesFile --latest

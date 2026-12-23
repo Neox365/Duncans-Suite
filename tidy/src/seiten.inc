@@ -135,12 +135,20 @@ static void BuildGroupCards(int cat, bool keepWant) {
 constexpr UINT WM_LIST_DONE = WM_APP + 18;
 struct ListResult {
     int cat = -1, gen = 0;
+    bool failed = false;   // Auflisten mit einem Fehler abgebrochen
     std::vector<fs::path> items;
     std::vector<int> groups;
 };
 static ListResult g_listTmp;
 static std::atomic<int> g_listGen{0};
 static std::atomic<bool> g_listLoading{false};
+static bool g_listFailed = false;   // die Seite zeigt dann einen Hinweis statt "Alles sauber"
+
+// Ergebnis fuer die Oberflaeche ablegen. Eine aeltere, spaeter fertige Auflistung darf eine neuere nicht ueberschreiben (die Seite bliebe sonst bei "Analyse laeuft ...").
+static void StoreListResult(ListResult&& r) {
+    std::lock_guard<std::mutex> lk(g_statMx);
+    if (r.gen > g_listTmp.gen) g_listTmp = std::move(r);
+}
 
 // Dateien in Dokumenten, Bildern, Videos, Musik und auf dem Desktop (nur Groesse und Pfad, nichts wird gelesen), soweit eine Download-Datei
 // gleich gross ist. Cloud-Platzhalter (OneDrive "nur online") werden ausgelassen, damit nichts heruntergeladen wird.
@@ -187,7 +195,8 @@ static std::vector<dupes::File> CollectReferenceFiles(const std::set<unsigned lo
 static void StartListScan(HWND h, int cat) {
     const int gen = ++g_listGen;
     g_listLoading = true;
-    Bg([h, cat, gen] {
+    g_listFailed = false;
+    Bg([cat, gen] {
         struct Row { fs::path p; std::wstring label; int group; };
         std::vector<Row> rows;
         for (auto& p : ListItems(cat, cat == CAT_SYS && DeepOn())) {
@@ -233,10 +242,13 @@ static void StartListScan(HWND h, int cat) {
             r.items.push_back(std::move(row.p));
             r.groups.push_back(row.group);
         }
-        {
-            std::lock_guard<std::mutex> lk(g_statMx);
-            g_listTmp = std::move(r);
-        }
+        StoreListResult(std::move(r));
+    }, [h, cat, gen] {
+        ListResult r;   // greift nur, wenn oben nichts abgelegt wurde
+        r.cat = cat;
+        r.gen = gen;
+        r.failed = true;
+        StoreListResult(std::move(r));
         PostMessageW(h, WM_LIST_DONE, 0, 0);
     });
 }
@@ -266,9 +278,12 @@ static void PopulateList() {
     StartListScan(g_main, cat);
     InvalidateRect(g_main, nullptr, FALSE);
 }
+
+static std::atomic<bool> g_scanAgain{false};   // waehrend eines Scans kam ein neuer Auftrag (Standard/Ultra umgeschaltet, etwas geloescht): danach noch einmal messen
 static void ScanAllAsync(HWND h) {
-    if (g_scanning.exchange(true)) return;
-    Bg([h] {
+    if (g_scanning.exchange(true)) { g_scanAgain = true; return; }
+    g_scanAgain = false;
+    Bg([] {
         CatStat local[CAT_N];
         std::unordered_map<std::wstring, unsigned long long> sizes, part[CAT_N];
         {   // die vier Kategorien gleichzeitig scannen (jede in einem eigenen Thread, eigene Groessen-Tabelle)
@@ -276,7 +291,10 @@ static void ScanAllAsync(HWND h) {
                 try { local[c] = ScanCategory(c, &part[c]); } catch (...) {}
             };
             std::vector<std::thread> th;
-            for (int c = 1; c < CAT_N; ++c) th.emplace_back(scan, c);
+            th.reserve(CAT_N);
+            for (int c = 1; c < CAT_N; ++c) {
+                try { th.emplace_back(scan, c); } catch (...) { scan(c); }   // kein Thread frei: hier nacheinander
+            }
             scan(0);
             for (auto& t : th) t.join();
             for (int c = 0; c < CAT_N; ++c) sizes.merge(part[c]);
@@ -301,8 +319,9 @@ static void ScanAllAsync(HWND h) {
             std::lock_guard<std::mutex> lk(g_statMx);
             for (int c = 0; c < CAT_N; ++c) g_stat[c] = local[c];
             g_sizeCache = std::move(sizes);
-            g_scanned = true;
         }
+    }, [h] {
+        g_scanned = !g_scanAgain;   // mit neuem Auftrag sind die Zahlen schon wieder veraltet
         g_scanning = false;
         PostMessageW(h, WM_SCAN_DONE, 0, 0);
     });
@@ -313,17 +332,7 @@ static CatStat Stat(int c) {
     return g_stat[c];
 }
 
-// Standard <-> Ultra-Tiefenreinigung: Schalter merken, Uebersicht und (falls offen) die Systemdateien-Liste neu vermessen
-static void SetDeep(HWND h, bool on) {
-    SetFlag(L"DeepClean", on);
-    if (!on) SetFlag(L"UltraClean", false);   // Ultra baut auf der Ultra-Tiefenreinigung auf
-    g_scanned = false;
-    ScanAllAsync(h);
-    if (g_page == 3) PopulateList();
-    InvalidateRect(h, nullptr, FALSE);
-}
-
-// Umschalter in der Kopfzeile: 0 = Standard, 1 = Ultra
+// Umschalter in der Kopfzeile: 0 = Standard, 1 = Ultra. Schalter merken, Uebersicht und (falls offen) die Systemdateien-Liste neu vermessen
 static void SetMode(HWND h, int mode) {
     SetFlag(L"DeepClean", mode >= 1);
     g_scanned = false;
@@ -366,29 +375,7 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
     } else {
         COLORREF c = ButtonColor(id);
         c = down ? Shade(c, 0.75) : hot ? Shade(c, 1.2) : c;
-        if (id == ID_UPDATE) {
-            // Der Update-Button sitzt auf dem Farbverlauf der Kopfzeile: Hinter den runden Ecken denselben Verlauf zeichnen
-            RECT wr;
-            GetWindowRect(d->hwndItem, &wr);
-            HWND par = GetParent(d->hwndItem);
-            POINT pt{wr.left, wr.top};
-            ScreenToClient(par, &pt);
-            RECT pc;
-            GetClientRect(par, &pc);
-            const float leftL = (float)(pt.x / g_ui), widthL = (float)(pc.right / g_ui);
-            int saved = SaveDC(dc);
-            ResetLogical(dc);
-            {
-                Gdiplus::Graphics g(dc);
-                g.ScaleTransform((Gdiplus::REAL)g_ui, (Gdiplus::REAL)g_ui);
-                Gdiplus::LinearGradientBrush gb(Gdiplus::PointF((Gdiplus::REAL)kSideW - leftL, 0), Gdiplus::PointF(widthL + 2 - leftL, 0),
-                                                Gdiplus::Color(255, 112, 72, 240), Gdiplus::Color(255, 24, 168, 232));
-                g.FillRectangle(&gb, -2.f, -2.f, (Gdiplus::REAL)rc.right + 4, (Gdiplus::REAL)rc.bottom + 4);
-            }
-            RestoreDC(dc, saved);
-        } else {
-            FillRect(dc, &rc, g_bgBrush);
-        }
+        FillRect(dc, &rc, g_bgBrush);
         FillRound(dc, rc, c, 14);
         SelectObject(dc, g_fMed);
         SetTextColor(dc, RGB(255, 255, 255));
@@ -452,19 +439,6 @@ static void Layout(HWND h) {
     }
     MW(GetDlgItem(h, ID_NAV0 + kSettingsPage), 10, std::max(112 + row * navStep, H - 92 - 62), kSideW - 20, navH);  // Einstellungen sitzen unten, ueber Exit
     MW(GetDlgItem(h, ID_EXIT), 14, H - 92, kSideW - 28, 40);
-    {   // Update-Button: Breite richtet sich nach dem Text, damit nichts abgeschnitten wird
-        HWND ub = GetDlgItem(h, ID_UPDATE);
-        wchar_t t[96];
-        GetWindowTextW(ub, t, 96);
-        HDC mdc = GetDC(h);
-        HGDIOBJ of = SelectObject(mdc, g_fMed);
-        SIZE sz{};
-        GetTextExtentPoint32W(mdc, t, (int)wcslen(t), &sz);
-        SelectObject(mdc, of);
-        ReleaseDC(h, mdc);
-        int bw = std::clamp((int)sz.cx + 56, 250, std::max(250, W / 2));
-        MW(ub, W - kMargin - bw, 14, bw, 40);
-    }
     HWND clean = GetDlgItem(h, ID_CLEAN), toggle = GetDlgItem(h, ID_TOGGLE);
     if (g_page == 0) {
         MW(clean, W - kMargin - kOptW, kActTop, kOptW, kActH);  // Aktionszeile unter dem Banner: der Besen im Banner hat die ganze Breite fuer sich
@@ -654,11 +628,11 @@ static void DrawBadge(HDC dc, int x, int y, int size, int cat) {
     DrawTextW(dc, kCatGlyph[cat], -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
-// Waehrend die Dateiseiten im Hintergrund aufgelistet werden: ruhige Anzeige statt der Leer-Ansicht
-static void DrawLoading(HDC dc, const RECT& area) {
+// Waehrend die Dateiseiten im Hintergrund aufgelistet werden (oder das misslang): ruhige Anzeige statt der Leer-Ansicht
+static void DrawListNote(HDC dc, const RECT& area, const wchar_t* text) {
     FillRound(dc, area, kPanel, 18);
     SetTextAlign(dc, TA_CENTER);
-    DrawTxt(dc, g_fMed, kMuted, (area.left + area.right) / 2, (area.top + area.bottom) / 2 - 12, L"Analyse l\u00E4uft \u2026");
+    DrawTxt(dc, g_fMed, kMuted, (area.left + area.right) / 2, (area.top + area.bottom) / 2 - 12, text);
     SetTextAlign(dc, TA_LEFT);
 }
 
@@ -741,6 +715,8 @@ static void DrawProgress(HDC dc, const RECT& r, COLORREF nameCol = kMuted) {
     if (const ULONGLONG us = g_ultraStart.load()) {  // Windows-Aktionen: kein Prozentwert, dafuer die Laufzeit (DISM meldet keinen Fortschritt)
         const unsigned sec = (unsigned)((GetTickCount64() - us) / 1000);
         swprintf_s(buf, L"Windows-Aktionen laufen …  %u:%02u Min.", sec / 60, sec % 60);
+    } else if (g_exitWhenDone) {
+        wcscpy_s(buf, L"Tidy wird beendet …");
     } else {
         swprintf_s(buf, L"Bereinige …  %d %%   (%d / %d)", (int)(f * 100), done, total);
     }
@@ -772,7 +748,7 @@ static void HealthOf(unsigned long long junk, int& score, const wchar_t*& label,
 // Umschalter "Standard | Ultra" rechts in der Kopfzeile (nur Uebersicht und Systemdateien)
 static void DrawModePill(HDC dc, int W) {
     g_modeRect = {};
-    if ((g_page != 0 && g_page != 3) || g_updating) return;
+    if (g_page != 0 && g_page != 3) return;
     const int py = g_page == 0 ? kActTop + (kActH - kModeH) / 2 : 84;  // Uebersicht: in der Aktionszeile unter dem Banner, Systemdateien: im Banner
     const int px = g_page == 0 ? W - kMargin - kOptW - 16 - (kModeW1 + kModeW2) : W - kMargin - (kModeW1 + kModeW2);
     RECT all{px, py, px + kModeW1 + kModeW2, py + kModeH};
@@ -938,7 +914,7 @@ static void PaintWindow(HWND h) {
         DrawFit(dc, g_fMed, sideCol, 86, 28, kSideW - 10, sideLabel);
         DrawFit(dc, g_fSm, kMuted, 86, 52, kSideW - 10, L"Zustand");
     }
-    DrawTxt(dc, g_fSm, g_linkHot ? kText : kMuted, 18, H - 34, std::wstring(L"© 2026 Duncan · v") + kVersion);
+    DrawTxt(dc, g_fSm, kMuted, 18, H - 34, std::wstring(L"© 2026 Duncan · v") + kVersion);
 
     // Kopfzeile mit Farbverlauf (GDI+), Titel, Status und Besen-Szene
     {
@@ -990,8 +966,7 @@ static void PaintWindow(HWND h) {
                                : std::to_wstring(found) + L" von 5 Browsern gefunden  ·  " + FormatSize(bb) + L" Cache  ·  wird endgültig gelöscht";
     }
     DrawTxt(dc, g_fTitle, RGB(255, 255, 255), cx, 8, kPageName[g_page]);
-    if (g_updating) status = L"Update läuft – bitte das Fenster nicht schließen";
-    if (g_page == 0 && !g_updating) {
+    if (g_page == 0) {
         // Uebersicht: Fund-Menge, Hinweis und Fortschritt sitzen im Banner (eine Kopfzeile statt Banner plus Textblock)
         long long totalN = 0;
         unsigned long long totalB = 0;
@@ -1000,35 +975,13 @@ static void PaintWindow(HWND h) {
             totalN += cs.count;
             totalB += cs.bytes;
         }
-        DrawFit(dc, g_fMed, RGB(255, 255, 255), cx, 50, W - kMargin - 280,  // Update-Knopf sitzt oben rechts
-
+        DrawFit(dc, g_fMed, RGB(255, 255, 255), cx, 50, W - kMargin - 280,
                 g_busy ? L"Bereinigung läuft …"
                        : !g_doneText.empty() ? g_doneText
                        : g_scanned ? std::to_wstring(totalN) + L" Objekte (" + FormatSize(totalB) + L") gefunden" : L"Analyse läuft …");
     } else {
         DrawTxt(dc, g_fSm, kHdrSub, cx, 50, status);
     }
-    if (g_updating) {  // Fortschrittsbalken des Updates: Download 0-90 %, Pruefen bis 95 %, Installieren bis 100 %
-        const int phase = g_updPhase;
-        const unsigned long long got = g_updGot, tot = g_updTotal;
-        double f = phase == 0 ? (tot ? 0.9 * std::min(1.0, (double)got / (double)tot) : 0.0) : phase == 1 ? 0.95 : 1.0;
-        wchar_t txt[96];
-        if (phase == 0 && tot) swprintf_s(txt, L"Update lädt …  %d %%  ·  %.1f / %.1f MB", (int)(f / 0.9 * 100), got / 1048576.0, tot / 1048576.0);
-        else if (phase == 0) swprintf_s(txt, L"Update lädt …  %.1f MB", got / 1048576.0);
-        else if (phase == 1) swprintf_s(txt, L"Prüfe Signatur …");
-        else swprintf_s(txt, L"Installiere …");
-        RECT ur{cx, 76, std::min(W - kMargin, cx + 400), 100};
-        FillRound(dc, ur, RGB(20, 22, 44), 12);
-        const int fw = (int)((ur.right - ur.left) * f);
-        if (fw > 0) {
-            RECT fr{ur.left, ur.top, ur.left + std::max(fw, 12), ur.bottom};
-            FillRound(dc, fr, RGB(34, 197, 94), 12);
-        }
-        SelectObject(dc, g_fSm);
-        SetTextColor(dc, RGB(255, 255, 255));
-        DrawTextW(dc, txt, -1, &ur, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    }
-
     DrawModePill(dc, W);
     if (bannerOnly && g_page != kAutoPage && g_page != kBrowserPage && g_page != kDrivePage && g_page != kUninstPage) {
         // Banner-Animation: Kacheln, Liste und Seitenleiste bleiben unveraendert
@@ -1180,7 +1133,8 @@ static void PaintWindow(HWND h) {
         else DrawTxt(dc, g_fMed, kText, cx, kHeaderH + 22, L"Auswahl");
         DrawInfoIcon(dc);
         if (PageCat(g_page) >= 0) {
-            if (g_listLoading) DrawLoading(dc, g_listRect);
+            if (g_listLoading) DrawListNote(dc, g_listRect, L"Analyse läuft …");
+            else if (g_listFailed) DrawListNote(dc, g_listRect, L"Dieser Bereich konnte nicht gelesen werden. Bitte die Seite noch einmal öffnen.");
             else if (g_items.empty()) DrawEmpty(dc, g_listRect, PageCat(g_page));
         }
         if (g_noteRect.right > g_noteRect.left) {  // Hinweisleiste
@@ -1209,7 +1163,7 @@ static void PaintWindow(HWND h) {
 }
 
 // Besen-Animation: Timer laeuft nur, solange etwas in Bewegung ist (Intro oder Aufraeumen)
-constexpr UINT_PTR ID_ANIM = 77, ID_UPDT = 78, ID_TRAYRETRY = 79;
+constexpr UINT_PTR ID_ANIM = 77, ID_TRAYRETRY = 79;
 static bool g_trayWanted = false;  // das Tray-Symbol soll da sein (auch wenn das Hinzufuegen noch scheiterte)
 constexpr float kIntroMs = 1000.f, kIntroDelayMs = 250.f;  // Anlaufpause, damit das Auge die Bewegung findet
 static bool g_introOn = false;
@@ -1288,4 +1242,3 @@ static void EnsureExplorer() {
     const std::wstring exe = std::wstring(win) + L"\\explorer.exe";
     ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
-
