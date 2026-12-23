@@ -82,7 +82,7 @@ enum HitId {
     H_RESET = 121,
     H_TAB = 340,        // 340 Equalizer, 341 Raumklang
     H_STAGEON = 345,    // Schalter "Raumklang aktivieren"
-    H_ABSTAGE = 347,    // Knopf "Ohne Raumklang" (gedrueckt halten)
+    H_ABSTAGE = 349,    // Knopf "Ohne Raumklang" (gedrueckt halten)
     H_STAGETEST = 346,  // Knopf "Hoerprobe"
     H_STAGEHEAD = 347,  // Schalter "Kopfmodell"
     H_STAGESURR = 348,  // Schalter "Surround 7.1"
@@ -102,6 +102,9 @@ struct App {
     std::wstring installDir;                       // leer = Equalizer APO nicht gefunden
     eq::DeviceDiag diag;                           // Diagnose: laeuft Equalizer APO auf dem Standard-Ausgabegeraet?
     std::wstring diagIgnored;                      // fuer dieses Geraet (Kennung) wurde der Hinweis weggeklickt
+    bool apoExample = false;                       // die Beispiel-Einstellung von Equalizer APO ist noch aktiv (macht alles leiser, auch bei "aus")
+    std::vector<int> rates;                        // Abtastraten der Ausgabegeraete (fuer die Raumklang-Dateien)
+    int hold = 0;                                  // > 0: ein Menue oder Fenster ist offen, das zum aktiven Profil gehoert; so lange kein automatischer Wechsel
     RECT diagBar{}, diagBtn{}, diagIgnoreBtn{};
     bool needAdmin = false;                        // Schreiben im Ordner von Equalizer APO wurde verweigert
     RECT hero{}, heroToggle{}, adminBar{}, adminBtn{}, presetRect[8]{}, panel{}, band[eq::kBands + 1]{}, btnReset{}, cardBass{}, cardVoice{}, cardNight{}, cardCross{}, fxCard{}, btnOptions{}, confBtn{},
@@ -147,6 +150,11 @@ struct App {
     std::wstring status;
     COLORREF statusColor = kTextDim;
 } g;
+
+struct Hold { Hold() { ++g.hold; } ~Hold() { --g.hold; } Hold(const Hold&) = delete; Hold& operator=(const Hold&) = delete; };
+
+// Profil jetzt nicht automatisch wechseln: Menue, Fenster, Test oder Namenseingabe offen, oder ein Regler wird gerade gezogen
+bool ProfileHeld() { return g.hold > 0 || g.roomMeasuring || g.nameEdit || GetCapture() == g.hwnd; }
 
 int S(int v) { return MulDiv(v, static_cast<int>(g.dpi), 96); }
 
@@ -211,20 +219,26 @@ eq::Settings Effective() {
     return e;
 }
 
+void Layout();
 void ApplyNow() {
     KillTimer(g.hwnd, kTimerApply);
     if (g.installDir.empty()) return;
     const eq::Settings applied = g.blind && g.blindOriginal ? eq::MatchedBypass(Effective()) : g.abBypass ? eq::BypassSettings(Effective()) : Effective();      // A/B: Original, ungefaehr gleich laut
-    switch (eq::ApplyToDir(g.installDir, applied)) {
+    const eq::ApplyResult result = eq::ApplyToDir(g.installDir, applied, g.rates);
+    const bool admin = result == eq::ApplyResult::AccessDenied || result == eq::ApplyResult::PluginDenied;
+    if (admin != g.needAdmin) { g.needAdmin = admin; Layout(); }        // Leiste mit dem Administrator-Knopf ein- oder ausblenden
+    switch (result) {
     case eq::ApplyResult::Applied:
-        g.needAdmin = false;
         if (g.blind) SetStatus(L"Blindvergleich läuft", kOrange);        // nichts verraten
         else if (g.abBypass) SetStatus(L"Original (Lautstärke ungefähr angeglichen) – loslassen für den Equalizer", kOrange);
         else if (g.abStage) SetStatus(L"Ohne Raumklang – loslassen für den Raumklang", kOrange);
         else SetStatus(g.cfg.enabled ? L"Übernommen – wirkt sofort" : L"Equalizer ist aus", kGreen);
         break;
+    case eq::ApplyResult::PluginDenied:
+        if (g.blind) SetStatus(L"Blindvergleich läuft", kOrange);
+        else SetStatus(L"Übernommen – nur das Plugin für Kompressor, Glanz und Mikrofon braucht noch Administratorrechte", kOrange);
+        break;
     case eq::ApplyResult::AccessDenied:
-        g.needAdmin = true;
         SetStatus(L"Noch nicht übernommen: Windows schützt den Ordner von Equalizer APO", kOrange);
         break;
     case eq::ApplyResult::NotInstalled:
@@ -252,7 +266,9 @@ void ApplyAsAdmin() {                               // dasselbe noch einmal, abe
     SaveCfg();
     wchar_t exe[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    const std::wstring params = L"--apply \"" + g.settingsPath + L"\"";
+    const std::wstring file = g.settingsPath + L".apply";      // genau das, was auch ohne Administratorrechte geschrieben wuerde (samt Auto-Lautstaerke)
+    if (!eq::SaveSettings(Effective(), file)) { SetStatus(L"Die Einstellung konnte nicht geschrieben werden", kRed); return; }
+    const std::wstring params = L"--apply \"" + file + L"\"";
     SHELLEXECUTEINFOW sei{ sizeof(sei) };
     sei.fMask = SEE_MASK_NOCLOSEPROCESS;
     sei.hwnd = g.hwnd;
@@ -260,11 +276,12 @@ void ApplyAsAdmin() {                               // dasselbe noch einmal, abe
     sei.lpFile = exe;
     sei.lpParameters = params.c_str();
     sei.nShow = SW_HIDE;
-    if (!ShellExecuteExW(&sei) || !sei.hProcess) { SetStatus(L"Abgebrochen – nichts geändert", kTextDim); return; }
+    if (!ShellExecuteExW(&sei) || !sei.hProcess) { DeleteFileW(file.c_str()); SetStatus(L"Abgebrochen – nichts geändert", kTextDim); return; }
     WaitForSingleObject(sei.hProcess, 20000);
     DWORD code = 3;
     GetExitCodeProcess(sei.hProcess, &code);
     CloseHandle(sei.hProcess);
+    DeleteFileW(file.c_str());
     if (code == static_cast<DWORD>(eq::ApplyResult::Applied)) { g.needAdmin = false; SetStatus(L"Übernommen – wirkt sofort", kGreen); }
     else SetStatus(L"Auch mit Administratorrechten nicht möglich (Fehler " + std::to_wstring(code) + L")", kRed);
     InvalidateRect(g.hwnd, nullptr, FALSE);
@@ -341,13 +358,15 @@ void Changed();
 void SwitchProfile(int i, const std::wstring& why);
 
 void TrayMenu() {
+    const UINT lockTest = g.roomMeasuring ? MF_GRAYED : 0, lockProfile = ProfileHeld() ? MF_GRAYED : 0;      // solange ein Test oder Fenster offen ist
+    Hold hold;
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, 1, L"Öffnen");
-    AppendMenuW(menu, MF_STRING | (g.cfg.enabled ? MF_CHECKED : 0), 2, L"Equalizer an");
-    AppendMenuW(menu, MF_STRING | (g.cfg.stage.on ? MF_CHECKED : 0), 5, L"Raumklang an");
+    AppendMenuW(menu, MF_STRING | lockTest | (g.cfg.enabled ? MF_CHECKED : 0), 2, L"Equalizer an");
+    AppendMenuW(menu, MF_STRING | lockTest | (g.cfg.stage.on ? MF_CHECKED : 0), 5, L"Raumklang an");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     for (size_t i = 0; i < g.profiles.size(); ++i)
-        AppendMenuW(menu, MF_STRING | (static_cast<int>(i) == g.active ? MF_CHECKED : 0), static_cast<UINT_PTR>(100 + i), (L"Profil: " + g.profiles[i].name).c_str());
+        AppendMenuW(menu, MF_STRING | lockProfile | (static_cast<int>(i) == g.active ? MF_CHECKED : 0), static_cast<UINT_PTR>(100 + i), (L"Profil: " + g.profiles[i].name).c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (g.cfg.hotkeys ? MF_CHECKED : 0), 4, L"Tastenkürzel: Strg+Alt+F9 an/aus, F11 Raumklang, F12 Nachtmodus, F10/F8 Profil");
     AppendMenuW(menu, MF_STRING, 3, L"Beenden");
@@ -372,6 +391,7 @@ void TrayMenu() {
 }
 
 void HandleHotkey(int id) {
+    if (g.roomMeasuring || ((id == kHkNext || id == kHkPrev) && ProfileHeld())) { Toast(L"Geht gerade nicht: Im Equalizer ist noch ein Test, Menü oder Fenster offen"); return; }
     if (id == kHkToggle) {
         g.cfg.enabled = !g.cfg.enabled;
         Changed();
@@ -459,6 +479,7 @@ void CreateTemplateProfile(int t) {
     g.delArmed = false;
     g.appLocked = false;
     SaveCfg();
+    Layout();                                       // der Knopf des neuen Profils bekommt seinen Platz
     UpdateTray();
     SetTimer(g.hwnd, kTimerApply, 150, nullptr);
     SetStatus(L"Profil „" + p.name + L"“ angelegt" + (p.apps.empty() ? std::wstring(L" – Programme zuordnen über Optionen, Binden") : L" und " + std::to_wstring(p.apps.size()) + L" bekannte Programme zugeordnet (Optionen, Binden)"), kGreen);
@@ -467,6 +488,7 @@ void CreateTemplateProfile(int t) {
 
 void NewProfileMenu() {
     if (g.nameEdit) return;
+    Hold hold;
     if (static_cast<int>(g.profiles.size()) >= eq::kMaxProfiles) { SetStatus(L"Es sind schon sechs Profile vorhanden – bitte erst eines löschen", kOrange); return; }
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, 1, L"Leeres Profil (Kopie der aktuellen Einstellungen) …");
@@ -500,6 +522,8 @@ void FinishNewProfile(bool ok) {
             g.profiles.push_back(p);
             g.active = static_cast<int>(g.profiles.size()) - 1;
             SaveCfg();
+            Layout();
+            UpdateTray();
             SetStatus(L"Profil „" + name + L"“ angelegt", kGreen);
         }
     }
@@ -573,6 +597,7 @@ void BindMenu() {
 
 // Alle paar Sekunden: spielt ein zugeordnetes Programm Ton, dessen Profil waehlen; hoert es auf, zurueck zum vorherigen
 void PollApps() {
+    if (ProfileHeld()) return;                      // wird beim naechsten Mal nachgeholt
     bool any = false;
     for (const eq::Profile& p : g.profiles) if (!p.apps.empty()) any = true;
     if (!any) { g.appAuto = false; g.appSig.clear(); return; }
@@ -902,13 +927,23 @@ void DeleteProfile() {
     const std::wstring name = g.profiles[static_cast<size_t>(g.active)].name;
     g.profiles.erase(g.profiles.begin() + g.active);
     g.active = 0;
+    g.appAuto = false; g.appPrev = -1;               // die Nummern der Profile haben sich verschoben
     LoadActive();
     SaveCfg();
+    UpdateTray();
     SetTimer(g.hwnd, kTimerApply, 150, nullptr);
     SetStatus(L"Profil „" + name + L"“ gelöscht", kTextDim);
 }
 
+void PollRates() {                                  // andere Abtastrate oder neues Geraet: der Raumklang braucht dafuer eigene Dateien
+    std::vector<int> now = eq::OutputSampleRates();
+    if (now == g.rates) return;
+    g.rates = std::move(now);
+    if (g.cfg.enabled && eq::StageActive(g.cfg.stage) && !g.roomMeasuring && !g.abBypass && !g.abStage) SetTimer(g.hwnd, kTimerApply, 150, nullptr);
+}
+
 void PollDevice() {                                 // Geraetewechsel erkennen und ein daran gebundenes Profil waehlen
+    if (ProfileHeld()) return;                      // wird beim naechsten Mal nachgeholt
     const std::wstring now = eq::DefaultOutputName();
     if (now.empty() || now == g.lastDevice) return;
     g.lastDevice = now;
@@ -944,6 +979,7 @@ bool SoundActive() { return g.cfg.balance != 0 || g.cfg.mono || g.cfg.delay != 0
 void Activate(int id);
 
 void OptionsMenu() {
+    Hold hold;                                      // gilt auch fuer alle Fenster und Fragen, die von hier aufgehen
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, 1, L"Binden …");
     AppendMenuW(menu, MF_STRING | (SoundActive() ? MF_CHECKED : 0), 2, L"Klang …");
@@ -1034,8 +1070,25 @@ float MixFromX(int i, int x) {
     return r.right > r.left ? std::clamp(static_cast<float>(x - r.left) / static_cast<float>(r.right - r.left), 0.f, 1.f) : 0.f;
 }
 
-bool ShowDiag() {
+bool ShowDeviceDiag() {
     return !g.installDir.empty() && (g.diag.state == eq::ApoState::NotInstalled || g.diag.state == eq::ApoState::EnhancementsOff) && g.diag.id != g.diagIgnored;
+}
+bool ShowExample() { return !g.installDir.empty() && g.apoExample && g.cfg.apoHint && !ShowDeviceDiag(); }      // dieselbe Leiste; das Geraet geht vor
+bool ShowDiag() { return ShowDeviceDiag() || ShowExample(); }
+
+void CheckExample() {
+    const bool now = eq::ApoExampleActive(g.installDir);
+    if (now == g.apoExample) return;
+    g.apoExample = now;
+    Layout();
+    InvalidateRect(g.hwnd, nullptr, FALSE);
+}
+
+void DisableExample() {                             // auf Knopfdruck: die zwei Beispiel-Zeilen in config.txt auf Kommentar setzen
+    const eq::ApplyResult r = eq::RemoveApoExample(g.installDir);
+    CheckExample();
+    if (r == eq::ApplyResult::Applied) SetStatus(L"Beispiel-Einstellung ausgeschaltet – der Ton ist jetzt etwa 6 dB lauter", kGreen);
+    else SetStatus(L"Die Datei config.txt von Equalizer APO konnte nicht geändert werden", kRed);
 }
 
 void RefreshDiag() {                                // Standard-Ausgabegeraet pruefen; bei einer Aenderung die Oberflaeche neu anordnen
@@ -1202,7 +1255,7 @@ void Layout() {
             HDC hdc = GetDC(g.hwnd);
             const bool off = g.diag.state == eq::ApoState::EnhancementsOff;
             const int tx = S(28) + TextWidth(hdc, g.fTitle, kTitle) + S(28);
-            const int bw = TextWidth(hdc, g.fBold, off ? L"Einstellungen" : L"Einrichten") + S(28), iw = TextWidth(hdc, g.fBold, L"Ignorieren") + S(28);
+            const int bw = TextWidth(hdc, g.fBold, ShowExample() ? L"Ausschalten" : off ? L"Einstellungen" : L"Einrichten") + S(28), iw = TextWidth(hdc, g.fBold, L"Ignorieren") + S(28);
             ReleaseDC(g.hwnd, hdc);
             const int right = g.tabRect[0].left - S(16);
             if (right - tx >= S(440)) {
@@ -1306,12 +1359,12 @@ void Paint(HDC dc, const RECT& cr) {
     if (!(g.diagBar.right > g.diagBar.left)) DrawText2(dc, g.fBody, kTextDim, { S(28), S(54), cr.right - S(28), S(78) }, L"Klang für den ganzen PC – Regler, Voreinstellungen, Bass und Stimmen");   // bei einem Hinweis in der Kopfzeile entfaellt der Untertitel
 
     if (g.diagBar.right > g.diagBar.left) {         // Hinweis in der Kopfzeile: Equalizer APO laeuft auf dem Standardgeraet nicht
-        const bool off = g.diag.state == eq::ApoState::EnhancementsOff;
+        const bool off = g.diag.state == eq::ApoState::EnhancementsOff, example = ShowExample();
         FillRound(dc, g.diagBar, S(14), Blend(kCard, kOrange, 10), Blend(kBorder, kOrange, 70));
-        const std::wstring msg = off ? L"Windows-Audioverbesserungen sind für „" + g.diag.name + L"“ aus: Du hörst keinen Unterschied."
+        const std::wstring msg = example ? std::wstring(L"Equalizer APO macht den Ton etwa 6 dB leiser: Seine Beispiel-Einstellung ist noch an.") : off ? L"Windows-Audioverbesserungen sind für „" + g.diag.name + L"“ aus: Du hörst keinen Unterschied."
                                      : L"Equalizer APO läuft auf „" + g.diag.name + L"“ nicht: Du hörst keinen Unterschied.";
         DrawText2(dc, g.fSmall, kText, { g.diagBar.left + S(14), g.diagBar.top + S(3), g.diagBtn.left - S(10), g.diagBar.bottom - S(3) }, msg, DT_LEFT | DT_VCENTER | DT_WORDBREAK | DT_END_ELLIPSIS);
-        DrawButton(dc, g.diagBtn, off ? L"Einstellungen" : L"Einrichten", true, g.hover == H_DIAG, g.press == H_DIAG && g.hover == H_DIAG);
+        DrawButton(dc, g.diagBtn, example ? L"Ausschalten" : off ? L"Einstellungen" : L"Einrichten", true, g.hover == H_DIAG, g.press == H_DIAG && g.hover == H_DIAG);
         DrawButton(dc, g.diagIgnoreBtn, L"Ignorieren", false, g.hover == H_DIAGIGNORE, g.press == H_DIAGIGNORE && g.hover == H_DIAGIGNORE);
     }
 
@@ -1470,7 +1523,7 @@ void Paint(HDC dc, const RECT& cr) {
         {
             const int shown = g.drag >= 0 ? g.drag : (g.hover >= H_BAND && g.hover <= H_BAND + eq::kBands ? g.hover - H_BAND : -1);
             const std::wstring preHint = L"Preamp: Gesamtlautstärke des Equalizers. Senke sie, wenn es verzerrt. Automatisch abgesenkt wird um " +
-                                         std::to_wstring(-eq::PreampDb(g.cfg)) + L" dB (Anhebungen, Bass, Sprache); dein Wert kommt dazu." +
+                                         std::to_wstring(-eq::PreampDb(g.cfg)) + L" dB, damit nichts übersteuert; dein Wert kommt dazu." +
                                          (g.autoExtra > 0 ? L" Die Auto-Lautstärke hebt gerade um " + std::to_wstring(g.autoExtra) + L" dB an." : std::wstring()) + L" Gesamt: " + std::to_wstring(eq::TotalPreampDb(Effective())) + L" dB.";
             RECT line{ g.panel.left + S(14), g.panel.bottom - S(48), g.panel.right - S(14), g.panel.bottom - S(47) };
             FillRound(dc, line, 1, Blend(kCard, RGB(255, 255, 255), 12), Blend(kCard, RGB(255, 255, 255), 12));
@@ -1821,10 +1874,15 @@ void Activate(int id) {
     else if (id == H_RECHECK) { Recheck(); Layout(); }
     else if (id == H_ADMIN) { ApplyAsAdmin(); Layout(); }
     else if (id == H_DIAG) {
-        if (g.diag.state == eq::ApoState::EnhancementsOff) ShellExecuteW(g.hwnd, L"open", L"control.exe", L"mmsys.cpl", nullptr, SW_SHOWNORMAL);     // Sound-Einstellungen: Gerät, Eigenschaften, Erweitert
+        if (ShowExample()) DisableExample();
+        else if (g.diag.state == eq::ApoState::EnhancementsOff) ShellExecuteW(g.hwnd, L"open", L"control.exe", L"mmsys.cpl", nullptr, SW_SHOWNORMAL);     // Sound-Einstellungen: Gerät, Eigenschaften, Erweitert
         else Activate(H_CONFIGURATOR);                                                                                                           // Geräteauswahl von Equalizer APO
     }
-    else if (id == H_DIAGIGNORE) { g.diagIgnored = g.diag.id; Layout(); }
+    else if (id == H_DIAGIGNORE) {
+        if (ShowExample()) { g.cfg.apoHint = false; SaveCfg(); }
+        else g.diagIgnored = g.diag.id;
+        Layout();
+    }
     else if (id == H_CONFIGURATOR) {
         // Das Programm zur Geraeteauswahl heisst je nach Version DeviceSelector.exe (ab 1.3) oder Configurator.exe (aelter)
         std::wstring exe;
@@ -1869,7 +1927,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_ACTIVATE:                                  // beim Zurueckkehren (z. B. nach der Installation) neu pruefen
-        if (LOWORD(wp) != WA_INACTIVE && g.hwnd && !g.installDir.empty()) RefreshDiag();      // zurueck im Fenster (zum Beispiel nach der Geraeteauswahl): neu pruefen
+        if (LOWORD(wp) != WA_INACTIVE && g.hwnd && !g.installDir.empty()) { RefreshDiag(); CheckExample(); }      // zurueck im Fenster (zum Beispiel nach der Geraeteauswahl): neu pruefen
         if (LOWORD(wp) != WA_INACTIVE && g.hwnd && g.installDir.empty()) { g.installDir = Detect(); if (!g.installDir.empty()) ApplyNow(); Layout(); InvalidateRect(hwnd, nullptr, FALSE); }
         return 0;
     case WM_MOUSEMOVE: {
@@ -1931,7 +1989,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER:
         if (wp == kTimerApply) ApplyNow();
-        else if (wp == kTimerDevice) { PollDevice(); RefreshDiag(); }
+        else if (wp == kTimerDevice) { PollDevice(); PollRates(); RefreshDiag(); }
         else if (wp == kTimerSpectrum) {   // Mitschnitt nur, solange das Fenster mit Diagramm sichtbar ist; sonst Geraet freigeben
             const bool wantView = false;   // das Diagramm mit Spektrum gibt es nicht mehr; der Mitschnitt laeuft nur noch fuer die Auto-Lautstaerke
             const bool wantAuto = g.cfg.autoGain && g.cfg.enabled && !g.installDir.empty();
@@ -1994,7 +2052,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 int RunApplyMode(const std::wstring& path) {
     eq::Settings s;
     if (!eq::LoadSettings(s, path)) return static_cast<int>(eq::ApplyResult::Failed);
-    return static_cast<int>(eq::ApplyToDir(eq::FindInstallDir(), s));
+    return static_cast<int>(eq::ApplyToDir(eq::FindInstallDir(), s, eq::OutputSampleRates()));
 }
 
 }  // namespace
@@ -2068,6 +2126,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
         if (dev >= 0 && dev != g.active) { g.active = dev; LoadActive(); }
     }
     g.installDir = Detect();
+    g.rates = eq::OutputSampleRates();
+    g.apoExample = eq::ApoExampleActive(g.installDir);
     Layout();
     RefreshDiag();
     SetTimer(g.hwnd, kTimerDevice, 2500, nullptr);
