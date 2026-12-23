@@ -158,8 +158,7 @@ static LRESULT CALLBACK PkDlgProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 static std::wstring ShowPickDialog(HWND owner) {
     g_pkItems.clear();
     g_pkChosen.clear();
-    std::error_code ec;
-    for (const auto& e : fs::directory_iterator(KnownFolder(FOLDERID_Downloads), fs::directory_options::skip_permission_denied, ec)) {
+    for (const auto& e : DirEntries(KnownFolder(FOLDERID_Downloads))) {
         const DWORD a = GetFileAttributesW(e.path().c_str());
         if (a == INVALID_FILE_ATTRIBUTES || (a & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) continue;
         g_pkItems.push_back(e.path().filename().wstring());

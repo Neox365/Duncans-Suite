@@ -80,8 +80,26 @@ static std::wstring IconPathOf(const InstalledApp& a) {
 
 constexpr UINT WM_UNINST_DONE = WM_APP + 16, WM_UNINSTALL = WM_APP + 17;  // WM_UNINSTALL: wParam = Index in g_unin
 
+// Kennzahl der installierten Programme (Anzahl und letzte Aenderung der drei Registry-Schluessel): aendert sich, sobald ein Programm dazukommt oder verschwindet
+static unsigned long long UninstStamp() {
+    unsigned long long s = 1;
+    const std::pair<HKEY, REGSAM> roots[] = {{HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY}, {HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY}, {HKEY_CURRENT_USER, 0}};
+    for (const auto& [root, wow] : roots) {
+        DWORD n = 0;
+        FILETIME ft{};
+        HKEY k;
+        if (RegOpenKeyExW(root, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall", 0, KEY_READ | wow, &k) == ERROR_SUCCESS) {
+            RegQueryInfoKeyW(k, nullptr, nullptr, nullptr, &n, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &ft);
+            RegCloseKey(k);
+        }
+        s = s * 1099511628211ull + (((unsigned long long)ft.dwHighDateTime << 32) | ft.dwLowDateTime) + n;
+    }
+    return s;
+}
+
 static void StartUninstScan(HWND h) {
     if (g_uninLoading.exchange(true)) return;
+    g_uninStamp = UninstStamp();
     g_unin.clear();
     g_autoVis.clear();
     Bg([h] {
@@ -192,7 +210,7 @@ static void LoadAutostart() {
     for (bool all : {false, true}) {
         fs::path dir = KnownFolder(all ? FOLDERID_CommonStartup : FOLDERID_Startup);
         std::error_code ec;
-        for (const auto& f : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
+        for (const auto& f : DirEntries(dir)) {
             std::wstring fn = f.path().filename().wstring();
             if (!f.is_regular_file(ec) || _wcsicmp(fn.c_str(), L"desktop.ini") == 0 || IsOwnEntry(fn)) continue;
             AutoEntry e;

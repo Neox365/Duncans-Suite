@@ -255,7 +255,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 ScanAllAsync(h);
             }
         }
-        if (LOWORD(w) != WA_INACTIVE && g_page == kUninstPage && !g_uninLoading && GetTickCount64() - g_uninTick > 3000) StartUninstScan(h);  // nach einer Deinstallation wieder aktuell
+        if (LOWORD(w) != WA_INACTIVE && g_page == kUninstPage && !g_uninLoading && UninstStamp() != g_uninStamp) StartUninstScan(h);  // nach einer Deinstallation wieder aktuell
         return 0;
     }
     case WM_LIST_DONE: {
@@ -282,7 +282,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             g_unin = std::move(g_uninTmp);
         }
         SortUninst();
-        g_uninTick = GetTickCount64();
         if (g_page == kUninstPage) {
             g_aScroll = 0;
             FilterAutostart();
@@ -294,10 +293,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_UNINSTALL: {
         const int idx = (int)w;
         if (idx < 0 || idx >= (int)g_unin.size() || g_busy || g_updating) return 0;
-        wchar_t q[768];
-        swprintf_s(q, L"„%s“ deinstallieren?\n\nDas Deinstallationsprogramm des Programms wird gestartet. Dort kannst du noch abbrechen.", g_unin[idx].name.c_str());
-        if (AppBox(h, q, kApp, MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
-        if (!RunUninstall(g_unin[idx].uninst)) AppBox(h, L"Das Deinstallationsprogramm konnte nicht gestartet werden.", kApp, MB_OK | MB_ICONWARNING);
+        const std::wstring cmd = g_unin[idx].uninst;  // vor der Rueckfrage merken: waehrend sie offen ist, kann die Liste neu eingelesen werden
+        const std::wstring q = L"„" + g_unin[idx].name + L"“ deinstallieren?\n\nDas Deinstallationsprogramm des Programms wird gestartet. Dort kannst du noch abbrechen.";
+        if (AppBox(h, q.c_str(), kApp, MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
+        if (!RunUninstall(cmd)) AppBox(h, L"Das Deinstallationsprogramm konnte nicht gestartet werden.", kApp, MB_OK | MB_ICONWARNING);
         return 0;
     }
     case WM_ERASEBKGND: {

@@ -49,6 +49,7 @@ static HFONT g_fSm, g_fMed, g_fNav, g_fBig, g_fTitle, g_fIcon, g_fIconBig, g_fLi
 static RECT g_listRect{};  // Bereich der Liste auf den Kategorie-Seiten (logisch); dort erscheint bei leerer Liste die Leer-Ansicht
 static HICON g_logo;
 static HWND g_main;  // Hauptfenster (fuer Hilfsfunktionen, die Meldungen dorthin schicken)
+static HWND MainWnd() { return g_main; }
 static int g_hover = 0, g_page = 0, g_tileHot = -1;
 static bool g_navMore = false;  // Seitenleiste: Seiten 5..7 (Laufwerke, Autostart, Programme) aufgeklappt
 static bool NavGrouped(int i) { return i >= 5 && i <= 7; }
