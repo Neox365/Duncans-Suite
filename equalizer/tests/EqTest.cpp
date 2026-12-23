@@ -390,6 +390,42 @@ int main()
     }
 
 
+    // Speichern tauscht die Datei erst aus, wenn die neue vollstaendig ist
+    {
+        wchar_t tb[MAX_PATH]; GetTempPathW(MAX_PATH, tb);
+        const std::wstring dir2 = std::wstring(tb) + L"duncans_save_test" + std::to_wstring(GetCurrentProcessId());
+        CreateDirectoryW(dir2.c_str(), nullptr);
+        const std::wstring sf = dir2 + L"\\settings.txt", pf = dir2 + L"\\profiles.txt";
+        auto rest = [&](const std::wstring& f) { return GetFileAttributesW((f + L".tmp").c_str()) != INVALID_FILE_ATTRIBUTES; };
+        Settings s1; s1.enabled = true; s1.gains[0] = 3;
+        std::vector<Profile> p1(2); p1[0].name = L"A"; p1[1].name = L"B";
+        CHECK(SaveSettings(s1, sf) && SaveProfiles(p1, 1, pf) && !rest(sf) && !rest(pf));           // neu anlegen
+        s1.gains[0] = 5; p1[0].name = L"Neu";
+        Put(sf + L".tmp", "halb"); Put(pf + L".tmp", "halb");                                      // Rest eines frueheren Abbruchs stoert nicht
+        CHECK(SaveSettings(s1, sf) && SaveProfiles(p1, 1, pf) && !rest(sf) && !rest(pf));           // ersetzen
+        Settings r1; std::vector<Profile> q1; int a1 = 0;
+        CHECK(LoadSettings(r1, sf) && r1.gains[0] == 5 && LoadProfiles(q1, a1, pf) && q1.size() == 2 && q1[0].name == L"Neu" && a1 == 1);
+
+        // Ziel gesperrt: false, alte Datei unveraendert, nichts bleibt liegen
+        const std::string oldS = Slurp(sf), oldP = Slurp(pf);
+        s1.gains[0] = 9; p1.clear();
+        HANDLE l1 = CreateFileW(sf.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        HANDLE l2 = CreateFileW(pf.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(l1 != INVALID_HANDLE_VALUE && l2 != INVALID_HANDLE_VALUE);
+        CHECK(!SaveSettings(s1, sf) && !SaveProfiles(p1, 0, pf) && !rest(sf) && !rest(pf));
+        CloseHandle(l1); CloseHandle(l2);
+        CHECK(Slurp(sf) == oldS && Slurp(pf) == oldP);
+        CHECK(SaveSettings(s1, sf) && LoadSettings(r1, sf) && r1.gains[0] == 9);                    // danach geht es wieder
+
+        // Die zweite Datei laesst sich nicht anlegen: alte Datei unveraendert
+        CreateDirectoryW((pf + L".tmp").c_str(), nullptr);
+        CHECK(!SaveProfiles(p1, 0, pf) && Slurp(pf) == oldP);
+        RemoveDirectoryW((pf + L".tmp").c_str());
+        CHECK(!SaveSettings(s1, dir2 + L"\\fehlt\\settings.txt"));
+        DeleteFileW(sf.c_str()); DeleteFileW(pf.c_str());
+        CHECK(RemoveDirectoryW(dir2.c_str()));                                                     // nichts liegen geblieben
+    }
+
     // Infobereich-Einstellung und Autostart
     {
         Settings k; CHECK(k.keepRunning);                         // Standard: im Infobereich weiterlaufen
