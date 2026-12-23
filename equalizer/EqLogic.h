@@ -42,6 +42,7 @@ struct Settings {
     bool hotkeys = true;        // globale Tastenkuerzel: Strg+Alt+F9 an/aus, F10 naechstes, F8 voriges Profil
     bool autoGain = false;      // Auto-Lautstaerke (Beta): Vorverstaerkung passt sich der Musik an
     bool spectrum = true;       // Live-Spektrum im Frequenzgang-Diagramm
+    bool apoHint = true;        // Hinweis auf die Beispiel-Einstellung von Equalizer APO zeigen (false: weggeklickt)
     bool keepRunning = true;    // Fenster schliessen = im Infobereich weiterlaufen (Profilwechsel pro Geraet, Symbol)
     std::vector<std::string> extra;   // eingelesene Filterzeilen (z. B. AutoEq-Kopfhoerer-Korrektur), nur "Preamp:"/"Filter:"
     int  hear[2][::hear::kFreqCount] = {};   // Hoertest-Kurve in dB je Ohr (links, rechts) und Frequenz; alle 0 = keine
@@ -79,14 +80,14 @@ int MatchPreset(const Settings& s);          // Index der Voreinstellung, die zu
 int ClampGain(int db);
 bool HasHearing(const Settings& s);
 
-// Automatische Vorverstaerkung (<= 0 dB), damit die Lautstaerke durch Anhebungen, Bass und Sprache nicht uebersteuert
+// Automatische Vorverstaerkung (<= 0 dB): genau so viel, wie die lauteste Stelle der Gesamtkurve (Regler, Schalter, eigene Filter, Hoertest) braucht
 int PreampDb(const Settings& s);
 // Gesamt: automatische Absenkung plus eigener Regler, begrenzt auf -30 ... +12 dB; das schreibt BuildConfig
 int TotalPreampDb(const Settings& s);
 
 // Text der Konfigurationsdatei fuer Equalizer APO (ASCII, Zeilenende CRLF). irFile: absoluter Pfad der Impulsantwort, wie APO ihn lesen soll
-// (leer = keine Faltung; unsichere Pfade werden verworfen).
-std::string BuildConfig(const Settings& s, const std::string& irFile = std::string(), const std::string& stageFile = std::string(), const std::string& fxFile = std::string(), const std::string& compFile = std::string(), const std::string& micFile = std::string());
+// (leer = keine Faltung; unsichere Pfade werden verworfen). stageRates: weitere Abtastraten, fuer die es neben den Raumklang-Dateien (48 kHz) eigene gibt.
+std::string BuildConfig(const Settings& s, const std::string& irFile = std::string(), const std::string& stageFile = std::string(), const std::string& fxFile = std::string(), const std::string& compFile = std::string(), const std::string& micFile = std::string(), const std::vector<int>& stageRates = std::vector<int>());
 // Kompressor: Plugin (DuncansComp.dll in VSTPlugins) und seine Einstellungsdatei (config\duncans-comp.ini)
 extern const wchar_t* const kCompDllName;
 extern const wchar_t* const kCompIniName;
@@ -107,6 +108,7 @@ extern const wchar_t* const kStageIrName;     // "duncans-room.wav": berechnete 
 // Name des Mikrofons, wie er in die APO-Konfiguration kommt: der laengste Abschnitt aus einfachen ASCII-Zeichen (APO findet Geraete ueber einen Namensteil); leer = unbrauchbar
 std::string MicDeviceKey(const std::wstring& name);
 std::vector<std::wstring> CaptureDeviceNames();   // Anzeigenamen der aktiven Mikrofone
+std::vector<int> OutputSampleRates();             // Abtastraten der aktiven Ausgabegeraete, sortiert, ohne Doppelte
 // Prueft eine Impulsantwort: vorhanden, hoechstens kMaxIrBytes, WAV-Kopf. err = Meldung fuer den Nutzer.
 bool CheckImpulseFile(const std::wstring& path, std::wstring& err);
 extern const wchar_t* const kIrCopyName;      // "duncans-ir.wav": Kopie der Impulsantwort im config-Ordner von Equalizer APO
@@ -174,8 +176,17 @@ bool SetAutostart(bool on, const std::wstring& exePath, const wchar_t* valueName
 // Equalizer APO
 extern const wchar_t* const kConfigFile;     // "duncans-equalizer.txt" im config-Ordner von Equalizer APO
 std::wstring FindInstallDir();               // leer, wenn Equalizer APO nicht installiert ist
-enum class ApplyResult { Applied = 0, NotInstalled = 1, AccessDenied = 2, Failed = 3 };
-// Schreibt <installDir>\config\duncans-equalizer.txt und sorgt fuer die Include-Zeile in config.txt
-ApplyResult ApplyToDir(const std::wstring& installDir, const Settings& s);
+// PluginDenied: alles uebernommen, nur das Plugin (Kompressor, Glanz, Mikrofon-Veredelung) durfte nicht nach VSTPlugins kopiert werden
+enum class ApplyResult { Applied = 0, NotInstalled = 1, AccessDenied = 2, Failed = 3, PluginDenied = 4 };
+// Schreibt <installDir>\config\duncans-equalizer.txt und sorgt fuer die Include-Zeile in config.txt. outputRates: Abtastraten der Ausgabegeraete
+// (Equalizer APO faltet nur mit Dateien in der Abtastrate des Geraets; 48 kHz gibt es immer).
+ApplyResult ApplyToDir(const std::wstring& installDir, const Settings& s, const std::vector<int>& outputRates = std::vector<int>());
+
+// Beispiel-Einstellung, die Equalizer APO bei der Installation in config.txt schreibt ("Preamp: -6 dB" und "Include: example.txt"). Sie wirkt auch bei
+// ausgeschaltetem Equalizer. DisableApoExample setzt genau diese Zeilen auf Kommentar, alles andere bleibt.
+bool HasApoExample(const std::string& configText);
+std::string DisableApoExample(const std::string& configText);
+bool ApoExampleActive(const std::wstring& installDir);
+ApplyResult RemoveApoExample(const std::wstring& installDir);
 
 }  // namespace eq

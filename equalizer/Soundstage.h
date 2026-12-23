@@ -49,8 +49,11 @@ bool SurroundFxActive(const StageSettings& s);
 StageIr BuildSurroundFxIr(const StageSettings& s);
 // Stereo-Raumklang als Mitte/Seite-Paar (2 Mono-Kanaele): fuer Geraete mit mehr als 2 Kanaelen (z. B. 7.1), wo die 4-Kanal-Datei nicht passt
 StageIr BuildStereoFxIr(const StageSettings& s);
+// Dieselbe Impulsantwort in einer anderen Abtastrate (gleicher Klang; alle Kanaele kommen dadurch gleich viel spaeter, rund 1 ms)
+constexpr int kMinIrRate = 16000, kMaxIrRate = 192000;
+StageIr ResampleIr(const StageIr& ir, int rate);
 // WAV-Datei (IEEE-Float, 4 Kanaele) als Bytes
-std::string StageIrWav(const StageIr& ir);
+std::string StageIrWav(const StageIr& ir, int rate = kStageSampleRate);
 // Hoerprobe: kurze Rauschimpulse wandern von links nach rechts und zurueck zur Mitte (Stereo, 16 Bit, 48 kHz), danach Stille fuer den Nachhall
 std::string StageTestWav();
 

@@ -1,7 +1,9 @@
 #include "EqLogic.h"
+#include "EqCurve.h"
 
 #include <initguid.h>
 #include <mmdeviceapi.h>
+#include <mmreg.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <shlobj.h>
 
@@ -200,30 +202,28 @@ static void ParseHear(const std::string& val, Settings& s)
     }
 }
 
+static std::string ToneText(const Settings& s);
+
+static double ExtraPreampDb(const Settings& s)      // Summe der "Preamp:"-Zeilen aus eingelesenen Dateien
+{
+    double sum = 0;
+    for (const std::string& l : s.extra)
+        if (l.compare(0, 7, "Preamp:") == 0)
+            sum += std::strtod(l.c_str() + 7, nullptr);
+    return sum;
+}
+
 int PreampDb(const Settings& s)
 {
-    int peak = 0;
-    for (int b = 0; b < kBands; ++b)
-        peak = std::max(peak, s.gains[b]);
-    if (s.bass)
-        peak += 4;
-    if (s.voice)
-        peak += 3;
-    if (s.night)
-        peak += 2;
-    {   // Luft fuer die Anhebungen der Veredelungen: Lautheit, Dialog und Breite
-        static const int loudP[4] = { 0, 2, 3, 5 }, dialogP[4] = { 0, 1, 2, 3 }, widthP[4] = { 0, 1, 2, 0 };
-        peak += loudP[ClampLevel(s.loud)] + dialogP[ClampLevel(s.dialog)] + widthP[ClampLevel(s.width)];
-    }
-    peak += ClampHarm(s.harm);                     // Obertoene der Bass-Fuelle brauchen etwas Luft
-    if (s.steps)
-        peak += 5;
-    int ear = 0;                                    // Hoertest-Kurve: Luft fuer die groesste Anhebung
-    for (int e = 0; e < 2; ++e)
-        for (int i = 0; i < ::hear::kFreqCount; ++i)
-            ear = std::max(ear, std::clamp(s.hear[e][i], 0, ::hear::kMaxGain));
-    peak += ear;
-    return -std::min(peak, 18);
+    // Lauteste Stelle der wirklichen Gesamtkurve: Anhebungen in verschiedenen Bereichen (Bass und Sprache) zaehlen nicht doppelt,
+    // eigene Filter und AutoEq-Zeilen (samt deren eigenem Preamp) zaehlen mit. 0,1 dB Spielraum gegen Rundung.
+    // Ein Preamp ueber 0 dB ist gewollt lauter (wie der eigene Regler) und wird nicht zurueckgenommen.
+    const std::string tone = ToneText(s);
+    int peak = tone.empty() ? 0 : std::max(0, static_cast<int>(std::ceil(PeakDbFromConfig(tone) - std::max(0.0, ExtraPreampDb(s)) - 0.1)));
+    // Dazu Luft fuer das, was nicht in der Kurve steht: Dialog und Breite (Mitte/Seite) und Obertoene der Bass-Fuelle
+    static const int dialogP[4] = { 0, 1, 2, 3 }, widthP[4] = { 0, 1, 2, 0 };
+    peak += dialogP[ClampLevel(s.dialog)] + widthP[ClampLevel(s.width)] + ClampHarm(s.harm);
+    return -std::min(peak, 30);
 }
 
 int TotalPreampDb(const Settings& s)
@@ -347,7 +347,14 @@ std::string MicDeviceKey(const std::wstring& name)
     return best.size() >= 3 && best.size() <= 64 ? best : std::string();
 }
 
-static std::string BuildMain(const Settings& s, const std::string& irFile, const std::string& stageFile, const std::string& fxFile, const std::string& compFile);
+static std::string BuildMain(const Settings& s, const std::string& irFile, const std::string& stageFile, const std::string& fxFile, const std::string& compFile, const std::vector<int>& stageRates);
+
+// "C:\...\duncans-room.wav" -> "C:\...\duncans-room-44100.wav"
+static std::string RateFile(const std::string& file, int rate)
+{
+    const size_t dot = file.rfind('.');
+    return dot == std::string::npos ? file : file.substr(0, dot) + "-" + Num(rate) + file.substr(dot);
+}
 
 // "an,raum,breite,crossfeed,tiefe" als Text speichern und wieder lesen (falsche Werte werden begrenzt)
 static std::string StageText(const StageSettings& in)
@@ -373,14 +380,16 @@ static void ParseStage(const std::string& val, StageSettings& out)
     ClampStage(out);
 }
 
-std::string BuildConfig(const Settings& s, const std::string& irFile, const std::string& stageFile, const std::string& fxFile, const std::string& compFile, const std::string& micFile)
+std::string BuildConfig(const Settings& s, const std::string& irFile, const std::string& stageFile, const std::string& fxFile, const std::string& compFile, const std::string& micFile, const std::vector<int>& stageRates)
 {
-    std::string t = BuildMain(s, irFile, stageFile, fxFile, compFile);
+    std::string t = BuildMain(s, irFile, stageFile, fxFile, compFile, stageRates);
     const std::string key = MicDeviceKey(s.micDevice);
     const bool micPlugin = ClampLevel(s.micFx) > 0 && !micFile.empty() && IsSafeConfigPath(micFile);
     if (((s.micMode >= 1 && s.micMode <= 3) || micPlugin) && !key.empty())          // eigener Abschnitt nur fuer das Mikrofon; "Device: all" beendet ihn
     {
-        t += "Device: " + key + "\r\n";
+        // Nur die Aufnahme: der Name passt oft auch auf den Kopfhoererausgang desselben Geraets. Die Bedingung steht unter "Device:", weil Equalizer APO
+        // "Device:" vor "If:" auswertet.
+        t += "Device: " + key + "\r\nIf: stage == \"capture\"\r\n";
         if (s.micMode & 2) t += "Filter: ON HP Fc 90 Hz\r\n";
         if (s.micMode & 1)
         {
@@ -389,9 +398,44 @@ std::string BuildConfig(const Settings& s, const std::string& irFile, const std:
         }
         if (micPlugin)
             t += "VSTPlugin: Library \"" + micFile + "\"\r\n";               // Rauschfilter, Kompressor und De-Esser (Kopie des Plugins mit eigener Einstellungsdatei)
-        t += "Device: all\r\n";
+        t += "EndIf:\r\nDevice: all\r\n";
     }
     return t;
+}
+
+std::vector<int> OutputSampleRates()
+{
+    std::vector<int> out;
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IMMDeviceEnumerator* en = nullptr;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(&en))) && en)
+    {
+        IMMDeviceCollection* col = nullptr;
+        UINT n = 0;
+        if (SUCCEEDED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &col)) && col && SUCCEEDED(col->GetCount(&n)))
+            for (UINT i = 0; i < n; ++i)
+            {
+                IMMDevice* dev = nullptr;
+                if (FAILED(col->Item(i, &dev)) || !dev) continue;
+                IPropertyStore* store = nullptr;
+                if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &store)) && store)
+                {
+                    PROPVARIANT v;
+                    PropVariantInit(&v);
+                    if (SUCCEEDED(store->GetValue(PKEY_AudioEngine_DeviceFormat, &v)) && v.vt == VT_BLOB && v.blob.pBlobData && v.blob.cbSize >= sizeof(WAVEFORMATEX))
+                        out.push_back(static_cast<int>(reinterpret_cast<const WAVEFORMATEX*>(v.blob.pBlobData)->nSamplesPerSec));
+                    PropVariantClear(&v);
+                    store->Release();
+                }
+                dev->Release();
+            }
+        if (col) col->Release();
+        en->Release();
+    }
+    if (SUCCEEDED(init)) CoUninitialize();
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
 }
 
 std::vector<std::wstring> CaptureDeviceNames()
@@ -427,30 +471,14 @@ std::vector<std::wstring> CaptureDeviceNames()
     return out;
 }
 
-static std::string BuildMain(const Settings& s, const std::string& irFile, const std::string& stageFile, const std::string& fxFile, const std::string& compFile)
+// Alles, was den Frequenzgang formt (ohne Vorverstaerkung): Regler, Schalter, eigene und eingelesene Filterzeilen, Hoertest
+static std::string ToneText(const Settings& s)
 {
-    std::string t = "# Duncan's Equalizer - wird automatisch erzeugt, bitte nicht von Hand aendern\r\n";
-    if (!s.enabled)
-        return t + "# Equalizer ist ausgeschaltet\r\n";
+    std::string t;
     bool anyBand = false;
     for (int b = 0; b < kBands; ++b)
         if (s.gains[b] != 0)
             anyBand = true;
-    const int balance = std::clamp(s.balance, -kMaxBalance, kMaxBalance);
-    const int delay = std::clamp(s.delay, -kMaxDelay, kMaxDelay);
-    const bool useIr = !irFile.empty() && IsSafeConfigPath(irFile);
-    const bool useComp = (ClampComp(s.comp) > 0 || ClampHarm(s.harm) > 0 || ClampLevel(s.air) > 0) && !compFile.empty() && IsSafeConfigPath(compFile);
-    const bool useStage = !stageFile.empty() && IsSafeConfigPath(stageFile) && StageActive(s.stage);
-    const int cross = ClampCross(s.cross);
-    const bool useCross = cross > 0 && !s.mono && !useStage;                 // bei Mono und im Raumklang ueberfluessig
-    const int wd = ClampLevel(s.width), dg = ClampLevel(s.dialog), ld = ClampLevel(s.loud);
-    const bool useWidth = wd > 0 && !s.mono && !useStage;                    // Breite: bei Mono und im Raumklang ueberfluessig
-    const bool useDialog = dg > 0;
-    const bool useMs = useCross || useWidth || useDialog;
-    if (!anyBand && !s.bass && !s.voice && !s.night && s.extra.empty() && s.preamp == 0 && balance == 0 && delay == 0 && !s.mono && !useIr && !useStage && !useComp && !useMs && ld == 0 && !s.subsonic && !s.steps && !HasHearing(s))
-        return t + "# Alle Regler stehen auf 0\r\n";
-    if (TotalPreampDb(s) != 0)
-        t += "Preamp: " + Num(TotalPreampDb(s)) + " dB\r\n";
     if (anyBand)
     {
         t += "GraphicEQ: ";
@@ -475,6 +503,7 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
         t += "Filter: ON PK Fc 2800 Hz Gain 2 dB Q 1.0\r\n";       // Sprache etwas hoch
         t += "Filter: ON HSC Fc 7000 Hz Gain -3 dB\r\n";           // harte Hoehen (Knall, Zischen) daempfen
     }
+    const int ld = ClampLevel(s.loud);
     if (ld > 0)
     {
         static const int lo[4] = { 0, 2, 3, 5 }, hi[4] = { 0, 1, 2, 3 };
@@ -508,6 +537,41 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
         }
         t += "Channel: all\r\n";
     }
+    return t;
+}
+
+static std::string BuildMain(const Settings& s, const std::string& irFile, const std::string& stageFile, const std::string& fxFile, const std::string& compFile, const std::vector<int>& stageRates)
+{
+    std::string t = "# Duncan's Equalizer - wird automatisch erzeugt, bitte nicht von Hand aendern\r\n";
+    if (!s.enabled)
+        return t + "# Equalizer ist ausgeschaltet\r\n";
+    const std::string tone = ToneText(s);
+    const int balance = std::clamp(s.balance, -kMaxBalance, kMaxBalance);
+    const int delay = std::clamp(s.delay, -kMaxDelay, kMaxDelay);
+    const bool useIr = !irFile.empty() && IsSafeConfigPath(irFile);
+    const bool useComp = (ClampComp(s.comp) > 0 || ClampHarm(s.harm) > 0 || ClampLevel(s.air) > 0) && !compFile.empty() && IsSafeConfigPath(compFile);
+    const bool useStage = !stageFile.empty() && IsSafeConfigPath(stageFile) && StageActive(s.stage);
+    const int cross = ClampCross(s.cross);
+    const bool useCross = cross > 0 && !s.mono && !useStage;                 // bei Mono und im Raumklang ueberfluessig
+    const int wd = ClampLevel(s.width), dg = ClampLevel(s.dialog);
+    const bool useWidth = wd > 0 && !s.mono && !useStage;                    // Breite: bei Mono und im Raumklang ueberfluessig
+    const bool useDialog = dg > 0;
+    const bool useMs = useCross || useWidth || useDialog;
+    if (tone.empty() && s.preamp == 0 && balance == 0 && delay == 0 && !s.mono && !useIr && !useStage && !useComp && !useMs)
+        return t + "# Alle Regler stehen auf 0\r\n";
+    // Faltung mit der Raumklang-Datei in der Abtastrate des Geraets
+    auto convolve = [&](const std::string& file) {
+        if (stageRates.empty())
+            return "Convolution: " + file + "\r\n";
+        std::string c = "If: sampleRate == " + Num(kStageSampleRate) + "\r\nConvolution: " + file + "\r\nEndIf:\r\n";
+        for (int rate : stageRates)
+            c += "If: sampleRate == " + Num(rate) + "\r\nConvolution: " + RateFile(file, rate) + "\r\nEndIf:\r\n";
+        return c;
+    };
+    t += "If: stage != \"capture\"\r\n";                                     // nur die Wiedergabe; ohne das wirkt alles auch auf Mikrofone mit Equalizer APO
+    if (TotalPreampDb(s) != 0)
+        t += "Preamp: " + Num(TotalPreampDb(s)) + " dB\r\n";
+    t += tone;
     if (useIr)
         t += "Convolution: " + irFile + "\r\n";                              // Raum-/Kopfhoerer-Korrektur aus der Impulsantwort
     if (s.mono)
@@ -534,7 +598,7 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
             t += "Copy: " + x + "=0.5*" + x + "+0.5*" + y + "\r\n";
             t += "Copy: " + y + "=LFE\r\n";
         }
-        t += "Convolution: " + stageFile + "\r\n";                           // 8 Kanaele: Mitte vorn, Seite vorn, Center, leer, Mitte hinten, Seite hinten, Mitte seitlich, Seite seitlich
+        t += convolve(stageFile);                                            // 8 Kanaele: Mitte vorn, Seite vorn, Center, leer, Mitte hinten, Seite hinten, Mitte seitlich, Seite seitlich
         t += "Copy: LFE=L+-1.0*R+RL+-1.0*RR+SL+-1.0*SR+C\r\n";
         t += "Copy: L=L+R+RL+RR+SL+SR+C\r\n";
         t += "Copy: R=LFE\r\n";
@@ -543,7 +607,7 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
         {
             // Raum und Buehnenbreite: L/R (jetzt die Ohrsignale) zu Mitte/Seite, mit den zwei Mono-Kanaelen gefaltet, zurueck zu L/R
             t += "Copy: LFE=0.5*L+-0.5*R\r\nCopy: L=0.5*L+0.5*R\r\nCopy: R=LFE\r\n";
-            t += "Channel: L R\r\nConvolution: " + fxFile + "\r\nChannel: all\r\n";
+            t += "Channel: L R\r\n" + convolve(fxFile) + "Channel: all\r\n";
             t += "Copy: LFE=L+-1.0*R\r\nCopy: L=L+R\r\nCopy: R=LFE\r\nCopy: LFE=0.0\r\n";
         }
         t += "EndIf:\r\n";
@@ -553,11 +617,11 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
         // Raumklang als Mitte/Seite-Paar nur auf L und R: M=(L+R)/2, S=(L-R)/2, je ein Mono-Kanal gefaltet, danach L=M+S, R=M-S.
         // Das gilt fuer jede Kanalzahl (Stereo, 7.1) und kommt ohne Zwischenkanal aus. Jede Zeile schreibt nur einen Kanal, die Reihenfolge ist also egal.
         t += "Copy: L=L+R\r\nCopy: R=0.5*L+-1.0*R\r\nCopy: L=0.5*L\r\n";
-        t += "Channel: L R\r\nConvolution: " + fxFile + "\r\nChannel: all\r\n";
+        t += "Channel: L R\r\n" + convolve(fxFile) + "Channel: all\r\n";
         t += "Copy: L=L+R\r\nCopy: R=L+-2.0*R\r\n";
     }
     else if (useStage)
-        t += "Convolution: " + stageFile + "\r\n";                           // Raumklang: 4-Kanal-Impulsantwort (L->L, L->R, R->L, R->R)
+        t += convolve(stageFile);                                            // Raumklang: 4-Kanal-Impulsantwort (L->L, L->R, R->L, R->R)
     if (useStage && s.stage.level > 0)
         t += "Preamp: " + Num(std::clamp(s.stage.level, 0, kStageLevelMax)) + " dB\r\n";   // Ausgleich fuer den Pegelverlust des Raums
     if (useStage && s.stage.bass != 0)
@@ -593,7 +657,7 @@ static std::string BuildMain(const Settings& s, const std::string& irFile, const
         t += std::string("Channel: ") + (delay < 0 ? "L" : "R") + "\r\nDelay: " + Num(std::abs(delay)) + " ms\r\nChannel: all\r\n";
     if (useComp)                                                             // Kompressor zuletzt: gleicht den fertigen Klang an
         t += "Channel: L R\r\nVSTPlugin: Library \"" + compFile + "\"\r\nChannel: all\r\n";
-    return t;
+    return t + "EndIf:\r\n";
 }
 
 std::wstring SettingsPath()
@@ -616,7 +680,14 @@ bool SaveSettings(const Settings& s, const std::wstring& path)
                     "\r\nvoice=" + (s.voice ? "1" : "0") + "\r\nnight=" + (s.night ? "1" : "0") + "\r\ncomp=" + Num(ClampComp(s.comp)) + "\r\nharm=" + Num(ClampHarm(s.harm)) + "\r\nair=" + Num(ClampLevel(s.air)) + "\r\nloud=" + Num(ClampLevel(s.loud)) + "\r\ndialog=" + Num(ClampLevel(s.dialog)) + "\r\nwidth=" + Num(ClampLevel(s.width)) + "\r\nsubsonic=" + (s.subsonic ? "1" : "0") + "\r\ncross=" + Num(ClampCross(s.cross)) + "\r\nbalance=" + Num(std::clamp(s.balance, -kMaxBalance, kMaxBalance)) + "\r\nmono=" + (s.mono ? "1" : "0") + "\r\ndelay=" + Num(std::clamp(s.delay, -kMaxDelay, kMaxDelay)) + "\r\nmicfx=" + Num(ClampLevel(s.micFx)) + "\r\nmic=" + Num(s.micMode) + "\r\nmicdevice=" + ToUtf8(s.micDevice) + "\r\nir=" + ToUtf8(s.irPath) + "\r\nsteps=" + (s.steps ? "1" : "0") + "\r\nhear=" + HearText(s) + "\r\nstage=" + StageText(s.stage) + "\r\ngains=";
     for (int b = 0; b < kBands; ++b)
         t += (b ? "," : "") + Num(ClampGain(s.gains[b]));
-    t += "\r\n";
+    t += "\r\npreamp=" + Num(std::clamp(s.preamp, -kMaxGain, kMaxGain)) + "\r\napohint=" + (s.apoHint ? "1" : "0") + "\r\n";
+    size_t n = 0;
+    for (const std::string& l : s.extra)
+        if (n < kMaxExtraLines && IsSafeFilterLine(l))
+        {
+            t += "extra=" + l + "\r\n";
+            ++n;
+        }
     return WriteFileBytes(path, t) == 0;
 }
 
@@ -643,6 +714,9 @@ bool LoadSettings(Settings& s, const std::wstring& path)
         else if (key == "hotkeys") s.hotkeys = val != "0";
         else if (key == "spectrum") s.spectrum = val != "0";
         else if (key == "autogain") s.autoGain = val == "1";
+        else if (key == "apohint") s.apoHint = val != "0";
+        else if (key == "preamp") s.preamp = ClampGain(std::atoi(val.c_str()));
+        else if (key == "extra") { if (s.extra.size() < kMaxExtraLines && IsSafeFilterLine(val)) s.extra.push_back(val); }
         else if (key == "bass") s.bass = val == "1";
         else if (key == "voice") s.voice = val == "1";
         else if (key == "night") s.night = val == "1";
@@ -701,11 +775,43 @@ std::wstring FindInstallDir()
     return !found.empty() && DirExists(found + L"\\config") ? found : std::wstring();
 }
 
-ApplyResult ApplyToDir(const std::wstring& installDir, const Settings& s)
+// Raumklang-Datei schreiben (nur, wenn sie sich geaendert hat); 0 = ok, sonst GetLastError()
+static DWORD WriteStageFile(const std::wstring& dest, const StageIr& ir, int rate)
+{
+    const std::string wav = rate == kStageSampleRate ? StageIrWav(ir) : StageIrWav(ResampleIr(ir, rate), rate);
+    std::string have;
+    return ReadFileBytes(dest, have) && have == wav ? 0 : WriteFileBytes(dest, wav);
+}
+
+// Plugin nach VSTPlugins kopieren, wenn es fehlt oder anders ist. false = Fehler. denied: Windows verweigert den Zugriff; use: es liegt ein (evtl. aelteres) Plugin dort
+static bool InstallPlugin(const std::wstring& dll, bool& denied, bool& use)
+{
+    std::string have;
+    use = true;
+    if (ReadFileBytes(dll, have) && have == g_compDll)
+        return true;
+    const bool old = !have.empty();
+    const DWORD e = WriteFileBytes(dll, g_compDll);
+    if (e == ERROR_ACCESS_DENIED)
+    {
+        denied = true;
+        use = old;
+        return true;
+    }
+    return !e || e == ERROR_SHARING_VIOLATION;       // laeuft das alte Plugin noch im Audiodienst, bleibt es bis zum naechsten Mal
+}
+
+ApplyResult ApplyToDir(const std::wstring& installDir, const Settings& s, const std::vector<int>& outputRates)
 {
     if (installDir.empty() || !DirExists(installDir + L"\\config"))
         return ApplyResult::NotInstalled;
     const std::wstring cfgDir = installDir + L"\\config";
+    std::vector<int> rates;                          // Abtastraten ausser 48 kHz, fuer die eigene Raumklang-Dateien gebraucht werden
+    if (s.enabled && StageActive(s.stage))
+        for (int r : outputRates)
+            if (r != kStageSampleRate && r >= kMinIrRate && r <= kMaxIrRate && std::find(rates.begin(), rates.end(), r) == rates.end())
+                rates.push_back(r);
+    bool pluginDenied = false;
 
     // 0. Impulsantwort: Kopie mit festem ASCII-Namen in den config-Ordner (APO liest sie von dort; Pfade mit Umlauten gehen so auch)
     std::string irAbs;
@@ -738,14 +844,13 @@ ApplyResult ApplyToDir(const std::wstring& installDir, const Settings& s)
         const std::wstring dest = cfgDir + L"\\" + kStageIrName;
         if (s.enabled && StageActive(s.stage))
         {
-            const std::string wav = StageIrWav(BuildStageIr(s.stage));
-            std::string have;
-            if (!ReadFileBytes(dest, have) || have != wav)
-            {
-                const DWORD e = WriteFileBytes(dest, wav);
-                if (e)
-                    return e == ERROR_ACCESS_DENIED ? ApplyResult::AccessDenied : ApplyResult::Failed;
-            }
+            const StageIr ir = BuildStageIr(s.stage);
+            DWORD e = WriteStageFile(dest, ir, kStageSampleRate);
+            if (s.stage.surround)                    // Stereo nutzt nur die Mitte/Seite-Datei weiter unten
+                for (size_t i = 0; i < rates.size() && !e; ++i)
+                    e = WriteStageFile(ToWide(RateFile(ToUtf8(dest), rates[i])), ir, rates[i]);
+            if (e)
+                return e == ERROR_ACCESS_DENIED ? ApplyResult::AccessDenied : ApplyResult::Failed;
             bool ascii = true;
             for (wchar_t c : dest)
                 if (c > 126 || c < 32)
@@ -764,14 +869,12 @@ ApplyResult ApplyToDir(const std::wstring& installDir, const Settings& s)
         const bool fxSurround = s.enabled && SurroundFxActive(s.stage), fxStereo = s.enabled && !s.stage.surround && StageActive(s.stage);
         if (fxSurround || fxStereo)
         {
-            const std::string wav = StageIrWav(fxSurround ? BuildSurroundFxIr(s.stage) : BuildStereoFxIr(s.stage));
-            std::string have;
-            if (!ReadFileBytes(dest, have) || have != wav)
-            {
-                const DWORD e = WriteFileBytes(dest, wav);
-                if (e)
-                    return e == ERROR_ACCESS_DENIED ? ApplyResult::AccessDenied : ApplyResult::Failed;
-            }
+            const StageIr ir = fxSurround ? BuildSurroundFxIr(s.stage) : BuildStereoFxIr(s.stage);
+            DWORD e = WriteStageFile(dest, ir, kStageSampleRate);
+            for (size_t i = 0; i < rates.size() && !e; ++i)
+                e = WriteStageFile(ToWide(RateFile(ToUtf8(dest), rates[i])), ir, rates[i]);
+            if (e)
+                return e == ERROR_ACCESS_DENIED ? ApplyResult::AccessDenied : ApplyResult::Failed;
             bool ascii = true;
             for (wchar_t c : dest)
                 if (c > 126 || c < 32)
@@ -790,15 +893,9 @@ ApplyResult ApplyToDir(const std::wstring& installDir, const Settings& s)
         const std::wstring vstDir = installDir + L"\\VSTPlugins";
         CreateDirectoryW(vstDir.c_str(), nullptr);
         const std::wstring dll = vstDir + L"\\" + kCompDllName;
-        std::string have;
-        if (!ReadFileBytes(dll, have) || have != g_compDll)
-        {
-            const DWORD e = WriteFileBytes(dll, g_compDll);
-            if (e == ERROR_ACCESS_DENIED)
-                return ApplyResult::AccessDenied;
-            if (e && e != ERROR_SHARING_VIOLATION)      // laeuft das alte Plugin noch im Audiodienst, bleibt es bis zum naechsten Mal
-                return ApplyResult::Failed;
-        }
+        bool use = false;
+        if (!InstallPlugin(dll, pluginDenied, use))
+            return ApplyResult::Failed;
         const std::string ini = CompIniText(s.comp, s.harm, s.air);
         std::string haveIni;
         if (!ReadFileBytes(cfgDir + L"\\" + kCompIniName, haveIni) || haveIni != ini)
@@ -811,7 +908,7 @@ ApplyResult ApplyToDir(const std::wstring& installDir, const Settings& s)
         for (wchar_t c : dll)
             if (c > 126 || c < 32)
                 ascii = false;
-        if (ascii)
+        if (ascii && use)
             compAbs = ToUtf8(dll);
     }
 
@@ -822,15 +919,9 @@ ApplyResult ApplyToDir(const std::wstring& installDir, const Settings& s)
         const std::wstring vstDir = installDir + L"\\VSTPlugins";
         CreateDirectoryW(vstDir.c_str(), nullptr);
         const std::wstring dll = vstDir + L"\\" + kMicDllName;
-        std::string have;
-        if (!ReadFileBytes(dll, have) || have != g_compDll)
-        {
-            const DWORD e = WriteFileBytes(dll, g_compDll);
-            if (e == ERROR_ACCESS_DENIED)
-                return ApplyResult::AccessDenied;
-            if (e && e != ERROR_SHARING_VIOLATION)
-                return ApplyResult::Failed;
-        }
+        bool use = false;
+        if (!InstallPlugin(dll, pluginDenied, use))
+            return ApplyResult::Failed;
         const std::string ini = MicIniText(s.micFx);
         std::string haveIni;
         if (!ReadFileBytes(cfgDir + L"\\" + kMicIniName, haveIni) || haveIni != ini)
@@ -843,16 +934,35 @@ ApplyResult ApplyToDir(const std::wstring& installDir, const Settings& s)
         for (wchar_t c : dll)
             if (c > 126 || c < 32)
                 ascii = false;
-        if (ascii)
+        if (ascii && use)
             micAbs = ToUtf8(dll);
     }
 
     // 1. unsere Datei
-    DWORD err = WriteFileBytes(cfgDir + L"\\" + kConfigFile, BuildConfig(s, irAbs, stageAbs, fxAbs, compAbs, micAbs));
+    DWORD err = WriteFileBytes(cfgDir + L"\\" + kConfigFile, BuildConfig(s, irAbs, stageAbs, fxAbs, compAbs, micAbs, rates));
     if (err == ERROR_ACCESS_DENIED || err == ERROR_SHARING_VIOLATION)
         return err == ERROR_ACCESS_DENIED ? ApplyResult::AccessDenied : ApplyResult::Failed;
     if (err)
         return ApplyResult::Failed;
+    {   // Raumklang-Dateien fuer Abtastraten, die gerade nicht gebraucht werden, aufraeumen (erst jetzt: vorher zeigte die alte Konfiguration noch darauf)
+        std::vector<std::wstring> keep = { LowerW(kStageFxName) };
+        for (int r : rates)
+        {
+            keep.push_back(LowerW(ToWide(RateFile(ToUtf8(kStageFxName), r))));
+            if (s.stage.surround)
+                keep.push_back(LowerW(ToWide(RateFile(ToUtf8(kStageIrName), r))));
+        }
+        WIN32_FIND_DATAW fd{};
+        const HANDLE f = FindFirstFileW((cfgDir + L"\\duncans-room-*.wav").c_str(), &fd);
+        if (f != INVALID_HANDLE_VALUE)
+        {
+            do
+                if (std::find(keep.begin(), keep.end(), LowerW(fd.cFileName)) == keep.end())
+                    DeleteFileW((cfgDir + L"\\" + fd.cFileName).c_str());
+            while (FindNextFileW(f, &fd));
+            FindClose(f);
+        }
+    }
 
     // 2. Include-Zeile in config.txt (nur anhaengen, vorhandenen Inhalt nie veraendern)
     const std::wstring mainPath = cfgDir + L"\\config.txt";
@@ -883,7 +993,59 @@ ApplyResult ApplyToDir(const std::wstring& installDir, const Settings& s)
         if (err)
             return ApplyResult::Failed;
     }
-    return ApplyResult::Applied;
+    return pluginDenied ? ApplyResult::PluginDenied : ApplyResult::Applied;
+}
+
+// Die zwei Zeilen der Beispiel-Einstellung: 1 = Vorverstaerkung, 2 = Beispiel-Filter, 0 = etwas anderes
+static int ApoExampleLine(const std::string& raw)
+{
+    const std::string l = Trim(raw);
+    return l == "Preamp: -6 dB" ? 1 : l == "Include: example.txt" ? 2 : 0;
+}
+
+bool HasApoExample(const std::string& text)
+{
+    int found = 0;
+    for (size_t pos = 0; pos < text.size();)
+    {
+        const size_t e = std::min(text.find('\n', pos), text.size());
+        found |= ApoExampleLine(text.substr(pos, e - pos));
+        pos = e + 1;
+    }
+    return found == 3;                               // nur beide zusammen sind die Beispiel-Einstellung; eine einzelne Zeile kann vom Nutzer stammen
+}
+
+std::string DisableApoExample(const std::string& text)
+{
+    if (!HasApoExample(text))
+        return text;
+    std::string out;
+    for (size_t pos = 0; pos < text.size();)
+    {
+        const size_t e = std::min(text.find('\n', pos), text.size() - 1) + 1;      // mit Zeilenende
+        const std::string line = text.substr(pos, e - pos);
+        out += (ApoExampleLine(line) ? "# " : "") + line;
+        pos = e;
+    }
+    return out;
+}
+
+bool ApoExampleActive(const std::wstring& installDir)
+{
+    std::string text;
+    return !installDir.empty() && ReadFileBytes(installDir + L"\\config\\config.txt", text) && HasApoExample(text);
+}
+
+ApplyResult RemoveApoExample(const std::wstring& installDir)
+{
+    const std::wstring path = installDir + L"\\config\\config.txt";
+    std::string text;
+    if (installDir.empty() || !ReadFileBytes(path, text))
+        return ApplyResult::NotInstalled;
+    if (!HasApoExample(text))
+        return ApplyResult::Applied;
+    const DWORD e = WriteFileBytes(path, DisableApoExample(text));
+    return !e ? ApplyResult::Applied : e == ERROR_ACCESS_DENIED ? ApplyResult::AccessDenied : ApplyResult::Failed;
 }
 
 std::wstring CleanName(std::wstring name)
@@ -1215,15 +1377,7 @@ std::vector<std::string> ParseFilterFile(const std::string& text, int& ignored)
 Settings BypassSettings(const Settings& s)
 {
     // Original hoeren, aber ungefaehr gleich laut: nur die Vorverstaerkung bleibt (automatische, eigene und die aus Dateien)
-    double total = TotalPreampDb(s);
-    for (const std::string& l : s.extra)
-        if (l.compare(0, 7, "Preamp:") == 0)
-        {
-            double v = 0;
-            if (std::sscanf(l.c_str() + 7, "%lf", &v) == 1)
-                total += v;
-        }
-    total = std::clamp(total, -30.0, 12.0);
+    const double total = std::clamp(TotalPreampDb(s) + ExtraPreampDb(s), -30.0, 12.0);
     Settings b;
     b.enabled = true;
     if (std::fabs(total) >= 0.05)

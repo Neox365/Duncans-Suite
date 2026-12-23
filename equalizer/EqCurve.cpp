@@ -177,21 +177,47 @@ std::vector<double> LogFreqs(int n, double lo, double hi)
     return f;
 }
 
-std::vector<double> ResponseDbFromConfig(const std::string& config, const std::vector<double>& freqs, bool includePreamp)
+double PeakDbFromConfig(const std::string& config)
+{
+    std::vector<double> freqs = LogFreqs(160, 10, 22000);
+    std::istringstream in(config);
+    std::string line;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+            line.pop_back();
+        Filter f;
+        if (line.compare(0, 11, "GraphicEQ: ") == 0) {        // Stuetzpunkte: dort liegen die Spitzen des Graphic-EQ
+            std::istringstream pts(line.substr(11));
+            std::string one;
+            while (std::getline(pts, one, ';')) {
+                const double v = std::strtod(one.c_str(), nullptr);
+                if (v >= 1 && v <= 22000) freqs.push_back(v);
+            }
+        } else if (ParseFilter(line, f) && f.on)
+            freqs.push_back(f.fc);
+    }
+    double peak = -1000;
+    for (bool right : { false, true })
+        for (double v : ResponseDbFromConfig(config, freqs, true, right))
+            peak = std::max(peak, v);
+    return peak;
+}
+
+std::vector<double> ResponseDbFromConfig(const std::string& config, const std::vector<double>& freqs, bool includePreamp, bool right)
 {
     std::vector<double> db(freqs.size(), 0.0);
     std::vector<Biquad> filters;
     std::vector<std::vector<GraphicPoint>> graphics;   // jede GraphicEQ-Zeile fuer sich (Equalizer APO schaltet sie hintereinander)
     double preamp = 0;
-    bool rightOnly = false;
+    bool otherSide = false;                            // Zeilen, die nur fuer die andere Seite gelten
     std::istringstream in(config);
     std::string line;
     while (std::getline(in, line)) {
         while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
             line.pop_back();
         if (line.compare(0, 8, "Channel:") == 0) {
-            rightOnly = line == "Channel: R";
-        } else if (rightOnly) {
+            otherSide = line == (right ? "Channel: L" : "Channel: R");
+        } else if (otherSide) {
             continue;
         } else if (line.compare(0, 7, "Preamp:") == 0) {
             double v = 0;

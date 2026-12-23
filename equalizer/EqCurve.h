@@ -37,7 +37,10 @@ std::vector<double> LogFreqs(int n, double lo = 20, double hi = 20000);
 
 // Pegel in dB bei den gegebenen Frequenzen, aus dem Konfigurationstext (Preamp, GraphicEQ, Filter). Die Vorverstaerkung (Preamp)
 // ist nur enthalten, wenn includePreamp gesetzt ist.
-std::vector<double> ResponseDbFromConfig(const std::string& config, const std::vector<double>& freqs, bool includePreamp = false);
+// right: rechte Seite statt der linken (Zeilen unter "Channel: R" statt "Channel: L").
+std::vector<double> ResponseDbFromConfig(const std::string& config, const std::vector<double>& freqs, bool includePreamp = false, bool right = false);
+// Lauteste Stelle in dB (beide Seiten, inklusive Preamp-Zeilen); prueft auch die Mittenfrequenzen, damit schmale Filter nicht durchrutschen
+double PeakDbFromConfig(const std::string& config);
 std::vector<double> ResponseDb(const Settings& s, const std::vector<double>& freqs, bool includePreamp = false);
 
 // "Original" fuer den Blindvergleich: nur eine Vorverstaerkung, so gewaehlt, dass es etwa gleich laut klingt wie mit Equalizer
