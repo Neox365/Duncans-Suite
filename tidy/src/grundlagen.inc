@@ -71,6 +71,7 @@ static bool GetFlag(const wchar_t* name, bool def) { return GetInt(name, def ? 1
 static void SetFlag(const wchar_t* name, bool on) { SetInt(name, on ? 1 : 0); }
 static int AutoDays() { return std::clamp(GetInt(L"AutoDays", 30), 1, 365); }
 static int KeepBelowMB() { return std::clamp(GetInt(L"KeepBelowMB", 0), 0, 100000); }
+static int KeepNewDays() { return std::clamp(GetInt(L"KeepNewDays", 7), 0, 365); }  // so lange bleiben neue Downloads liegen (0 = kein Schutz)
 
 // Mit Windows starten: Run-Eintrag des Benutzers; --tray startet unsichtbar im Hintergrund
 static const wchar_t* kRunKeyPath = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -164,16 +165,40 @@ static bool IsProtected(const fs::path& p, int cat, const std::vector<std::wstri
     return _wcsicmp(p.c_str(), self.c_str()) == 0;
 }
 
+// Neuer Download: vor weniger als "days" Tagen angelegt oder geaendert (das juengere von beidem, denn manche Programme setzen beim Speichern
+// das alte Datum vom Server). Halbfertige Downloads gelten mindestens 7 Tage lang als neu, auch wenn der Schutz ausgeschaltet ist.
+constexpr int kUnfinishedDays = 7;
+static bool IsFreshDownload(const fs::path& p, int days) {
+    const std::wstring ext = p.extension().wstring();
+    for (const wchar_t* x : {L".crdownload", L".part", L".partial", L".opdownload", L".download", L".aria2", L".!ut", L".!qB"})
+        if (_wcsicmp(ext.c_str(), x) == 0) { days = std::max(days, kUnfinishedDays); break; }
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (days <= 0 || !GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a)) return false;
+    auto ticks = [](const FILETIME& f) { return (static_cast<unsigned long long>(f.dwHighDateTime) << 32) | f.dwLowDateTime; };
+    constexpr unsigned long long kDay = 24ull * 3600 * 10000000;  // in 100-ns-Schritten
+    FILETIME nowFt;
+    GetSystemTimeAsFileTime(&nowFt);
+    const unsigned long long now = ticks(nowFt);
+    for (const unsigned long long t : {ticks(a.ftCreationTime), ticks(a.ftLastWriteTime)})
+        if (t <= now + kDay && t + days * kDay > now) return true;  // ein Datum weit in der Zukunft ist falsch und zaehlt nicht
+    return false;
+}
+
 static std::atomic<int> g_protCount[CAT_N];  // Anzahl geschuetzter Eintraege beim letzten Auflisten
 
 // Eintraege einer Kategorie ohne die geschuetzten
 static std::vector<fs::path> ListItemsRaw(int cat, bool deep = false);
 // deep = Ultra-Tiefenreinigung (nur Systemdateien, nur auf ausdruecklichen Wunsch der Oberflaeche)
-static std::vector<fs::path> ListItems(int cat, bool deep = false) {
+// withFresh: neue Downloads mitliefern (Seite "Downloads", dort als eigene, ausgeschaltete Kachel); alle anderen Wege lassen sie liegen
+static std::vector<fs::path> ListItems(int cat, bool deep = false, bool withFresh = false) {
     auto v = ListItemsRaw(cat, deep);
     auto wl = LoadWhitelist();
     size_t before = v.size();
     v.erase(std::remove_if(v.begin(), v.end(), [&](const fs::path& p) { return IsProtected(p, cat, wl); }), v.end());
     g_protCount[cat] = (int)(before - v.size());
+    if (cat == CAT_DL && !withFresh) {
+        const int days = KeepNewDays();
+        v.erase(std::remove_if(v.begin(), v.end(), [&](const fs::path& p) { return IsFreshDownload(p, days); }), v.end());
+    }
     return v;
 }

@@ -3,6 +3,8 @@
 // Statt hunderter kryptischer Namen sieht man ein paar verstaendliche Gruppen, die sich per Klick aufklappen lassen.
 // Es werden keine Dateien verschoben; die Gruppen gibt es nur in der Anzeige.
 static std::vector<int> g_itemGroup;  // Gruppe pro Eintrag in g_items (parallel), leer = keine Gruppen
+constexpr int kFreshGroup = 9;        // Downloads: "Neue Downloads", ist zu Beginn aus
+static bool IsFreshGroup(int cat, int g) { return cat == CAT_DL && g == kFreshGroup; }
 
 static bool LooksRandom(const std::wstring& n) {  // GUID oder lange Hex-Zeichenfolge
     int hex = 0;
@@ -57,7 +59,7 @@ static const wchar_t* GroupName(int cat, int g) {
                                  L"Shader-Caches (DirectX, NVIDIA, AMD)", L"Windows-Update-Reste", L"Treiber-Installer-Reste", L"Setup-Reste (Windows-Temp)",
                                  L"App-Caches (Discord, Slack, Steam, VS Code …)", L"Microsoft-Store-Reste", L"Diagnose- und ETL-Protokolle",
                                  L"Entwickler-Caches (npm, pip, NuGet, Yarn, Go, JetBrains …)"};
-    static const wchar_t* d[] = {L"Dokumente", L"Bilder", L"Videos", L"Musik", L"Archive", L"Programme und Installer", L"Ordner", L"Sonstiges", L"Doppelte Dateien"};
+    static const wchar_t* d[] = {L"Dokumente", L"Bilder", L"Videos", L"Musik", L"Archive", L"Programme und Installer", L"Ordner", L"Sonstiges", L"Doppelte Dateien", L"Neue Downloads"};
     return cat == CAT_TEMP ? t[g] : cat == CAT_SYS ? s[g] : d[g];
 }
 
@@ -84,18 +86,19 @@ static const wchar_t* GroupNote(int cat, int g) {
     static const wchar_t* d[] = {L"PDF, Word, Excel, PowerPoint, Text …", L"JPG, PNG, GIF, WebP …", L"MP4, MKV, AVI, MOV …", L"MP3, WAV, FLAC, M4A …",
                                  L"ZIP, RAR, 7z, ISO …", L"Installer, EXE, MSI, Skripte …", L"Ganze Ordner im Downloads-Ordner",
                                  L"Alles andere, was sich nicht eindeutig zuordnen lässt",
-                                 L"Gleicher Inhalt; die Kopie in Downloads kommt in den Papierkorb"};
+                                 L"Gleicher Inhalt; die Kopie in Downloads kommt in den Papierkorb",
+                                 L"Frisch geladen oder noch nicht fertig; bleibt liegen"};
     return cat == CAT_TEMP ? t[g] : cat == CAT_SYS ? s[g] : d[g];
 }
 
 // Gruppen-Kacheln (Downloads, Temp, Systemdateien): pro Gruppe eine Karte mit Symbol, Anzahl, Groesse, Schalter und (per Maus darueber) Beispielen.
-// keepWant: Schalterstellungen behalten (nach einem Scan), sonst alles an.
-static void BuildGroupCards(int cat, bool keepWant) {
+// Welche Dateien gewaehlt sind, steht in g_itemOn; der Schalter der Kachel ist an, sobald eine ihrer Dateien gewaehlt ist.
+static void BuildGroupCards(int cat) {
     static const wchar_t* kTempGlyph[] = {L"\xE8B7", L"\xE7B8", L"\xE823", L"\xE8A5", L"\xE896", L"\xE712"};  // Ordner, Paket, Uhr, Dokument, Download, mehr
     static const wchar_t* kSysGlyph[] = {L"\xE91B", L"\xE734", L"\xE7BA", L"\xE783", L"\xE712", L"\xE7F4", L"\xE895", L"\xE7B8", L"\xE74C", L"\xE71D", L"\xE719", L"\xE9D9", L"\xE943"};  // Bild, Stern, Warnung, Fehler, mehr, Monitor, Sync, Paket, OEM, Apps, Store, Diagnose
-    static const wchar_t* kDlGlyph[] = {L"\xE8A5", L"\xE91B", L"\xE714", L"\xE8D6", L"\xE7B8", L"\xE756", L"\xE8B7", L"\xE712", L"\xE8C8"};  // Dokument, Bild, Video, Musik, Paket, Konsole, Ordner, mehr, Kopie
-    int count[kMaxGroups]{};
-    unsigned long long bytes[kMaxGroups]{};
+    static const wchar_t* kDlGlyph[] = {L"\xE8A5", L"\xE91B", L"\xE714", L"\xE8D6", L"\xE7B8", L"\xE756", L"\xE8B7", L"\xE712", L"\xE8C8", L"\xE823"};  // Dokument, Bild, Video, Musik, Paket, Konsole, Ordner, mehr, Kopie
+    int count[kMaxGroups]{}, onCount[kMaxGroups]{}, first[kMaxGroups]{};
+    unsigned long long bytes[kMaxGroups]{}, onBytes[kMaxGroups]{};
     bool known[kMaxGroups];
     std::fill(std::begin(known), std::end(known), true);
     std::vector<std::wstring> names[kMaxGroups];
@@ -104,10 +107,14 @@ static void BuildGroupCards(int cat, bool keepWant) {
         for (size_t i = 0; i < g_items.size() && i < g_itemGroup.size(); ++i) {
             const int g = g_itemGroup[i];
             if (g < 0 || g >= kMaxGroups) continue;
-            ++count[g];
+            if (!count[g]++) first[g] = (int)i;  // g_items ist nach Gruppe sortiert, jede Gruppe liegt also am Stueck
+            onCount[g] += g_itemOn[i] ? 1 : 0;
             auto it = g_sizeCache.find(g_items[i].wstring());
             if (it == g_sizeCache.end()) known[g] = false;
-            else bytes[g] += it->second;
+            else {
+                bytes[g] += it->second;
+                if (g_itemOn[i]) onBytes[g] += it->second;
+            }
             if (names[g].size() < 8) names[g].push_back(ItemLabel(cat, g_items[i]));
         }
     }
@@ -117,14 +124,18 @@ static void BuildGroupCards(int cat, bool keepWant) {
         if (!count[g]) continue;
         AutoEntry e;
         e.name = GroupName(cat, g);
-        e.sub = std::to_wstring(count[g]) + (count[g] == 1 ? L" Eintrag" : L" Einträge");
-        if (known[g]) e.sub += L"  ·  " + FormatSize(bytes[g]);
+        const bool partly = onCount[g] > 0 && onCount[g] < count[g];
+        e.sub = partly ? std::to_wstring(onCount[g]) + L" von " + std::to_wstring(count[g]) + L" ausgewählt"
+                       : std::to_wstring(count[g]) + (count[g] == 1 ? L" Eintrag" : L" Einträge");
+        if (known[g]) e.sub += L"  ·  " + FormatSize(partly ? onBytes[g] : bytes[g]);
         e.sub += L"  ·  " + std::wstring(GroupNote(cat, g));
         e.level = g;
         e.glyph = (cat == CAT_TEMP ? kTempGlyph : cat == CAT_SYS ? kSysGlyph : kDlGlyph)[g];
         e.col = kCatColor[g % 6];
-        e.orig = e.want = true;
-        if (keepWant) for (const auto& o : old) if (o.level == g) e.want = o.want;
+        e.orig = e.want = onCount[g] > 0;
+        e.first = first[g];
+        e.cnt = count[g];
+        for (const auto& o : old) if (o.level == g) e.open = o.open;
         for (const auto& n : names[g]) e.cmd += (e.cmd.empty() ? L"" : L"\n") + n;
         if (count[g] > 8) e.cmd += L"\n… und " + std::to_wstring(count[g] - 8) + L" weitere";
         g_grp.push_back(std::move(e));
@@ -199,9 +210,10 @@ static void StartListScan(HWND h, int cat) {
     Bg([cat, gen] {
         struct Row { fs::path p; std::wstring label; int group; };
         std::vector<Row> rows;
-        for (auto& p : ListItems(cat, cat == CAT_SYS && DeepOn())) {
+        const int newDays = KeepNewDays();
+        for (auto& p : ListItems(cat, cat == CAT_SYS && DeepOn(), true)) {
             std::wstring label = ItemLabel(cat, p);
-            const int group = GroupOf(cat, p);
+            const int group = cat == CAT_DL && IsFreshDownload(p, newDays) ? kFreshGroup : GroupOf(cat, p);
             rows.push_back({std::move(p), std::move(label), group});
         }
         if (cat == CAT_DL && GetFlag(L"DupeScan", true)) {  // inhaltlich gleiche Dateien (nur Dateien, keine Ordner/Verknuepfungen) in die Gruppe "Doppelte Dateien"
@@ -220,15 +232,14 @@ static void StartListScan(HWND h, int cat) {
             }
             const auto hashOf = [](const std::wstring& path) { return dupes::HashFile(path); };
             const auto cancelled = [gen] { return g_listGen.load() != gen; };
-            for (size_t k : dupes::FindRedundant(fl, hashOf, cancelled))
-                rows[idx[k]].group = 8;
+            auto markDupe = [&](size_t k) { if (rows[idx[k]].group != kFreshGroup) rows[idx[k]].group = 8; };  // neue Downloads bleiben auch doppelt liegen
+            for (size_t k : dupes::FindRedundant(fl, hashOf, cancelled)) markDupe(k);
             // Downloads, die es schon in Dokumenten, Bildern, Videos, Musik oder auf dem Desktop gibt: nur die Download-Kopie wird angeboten
             std::set<unsigned long long> sizes;
             for (const dupes::File& f : fl) if (f.size > 0) sizes.insert(f.size);
             if (!sizes.empty() && !cancelled()) {
                 const std::vector<dupes::File> refs = CollectReferenceFiles(sizes, KnownFolder(FOLDERID_Downloads), cancelled);
-                for (size_t k : dupes::FindCoveredByRefs(fl, refs, hashOf, cancelled))
-                    rows[idx[k]].group = 8;
+                for (size_t k : dupes::FindCoveredByRefs(fl, refs, hashOf, cancelled)) markDupe(k);
             }
         }
         std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {  // erst nach Gruppe, dann alphabetisch
@@ -253,8 +264,34 @@ static void StartListScan(HWND h, int cat) {
     });
 }
 
+// Wird dieselbe Seite neu eingelesen (nach dem Aufraeumen, nach einer Aenderung der Schutzliste), bleibt die Auswahl erhalten. Sonst waere eine
+// gerade abgewaehlte Datei danach still wieder ausgewaehlt. Ein Seitenwechsel setzt die Auswahl zurueck.
+static int g_selCat = -1;
+static std::unordered_map<std::wstring, bool> g_selItem;  // Pfad -> gewaehlt
+static std::set<int> g_selOffGroups;                      // Gruppen, die ganz aus waren: neue Dateien darin bleiben auch aus
+
+static void RememberSelection(int cat) {
+    if (cat != g_selCat) { g_selItem.clear(); g_selOffGroups.clear(); g_selCat = cat; return; }
+    if (g_items.empty()) return;  // Liste wird noch gelesen: das zuletzt Gemerkte gilt weiter
+    g_selItem.clear();
+    g_selOffGroups.clear();
+    for (size_t i = 0; i < g_items.size(); ++i) g_selItem[g_items[i].wstring()] = g_itemOn[i] != 0;
+    for (const auto& e : g_grp) if (!e.want) g_selOffGroups.insert(e.level);
+}
+
+static void RestoreSelection(int cat) {
+    g_itemOn.assign(g_items.size(), 1);
+    for (size_t i = 0; i < g_items.size(); ++i) {
+        const int g = g_itemGroup[i];
+        const auto it = g_selItem.find(g_items[i].wstring());
+        g_itemOn[i] = it != g_selItem.end() ? it->second : !IsFreshGroup(cat, g) && !g_selOffGroups.count(g);
+    }
+}
+
 static void PopulateList() {
+    RememberSelection(PageCat(g_page));
     g_items.clear();
+    g_itemOn.clear();
     g_itemGroup.clear();
     g_grp.clear();
     g_listLoading = false;
@@ -816,6 +853,7 @@ static void DrawInfoTip(HDC dc, int W) {
 // ---- Auswahlmenues der Auto-Clean-Zeile in den Einstellungen: Intervall und Groessengrenze ----
 static const int kIntervalChoices[] = {7, 14, 30, 60, 90};
 static const int kSizeChoices[] = {0, 1, 5, 10, 50, 100};
+static const int kNewChoices[] = {0, 1, 3, 7, 14, 30};
 
 static std::wstring IntervalLabel(int days) {
     wchar_t b[64];
@@ -823,18 +861,21 @@ static std::wstring IntervalLabel(int days) {
     return b;
 }
 static std::wstring KeepLabel(int mb) {
-    if (!mb) return L"Behalten: nichts";
-    wchar_t b[64];
-    swprintf_s(b, L"Behalten: < %d MB", mb);
-    return b;
+    return mb ? L"Ab " + std::to_wstring(mb) + L" MB" : std::wstring(L"Jede Größe");
 }
 
-// Position der beiden Auswahlfelder in der Leiste unter dem Text der Zeile (logische Einheiten)
-static void SettingPills(const RECT& r, RECT& a, RECT& b, RECT& c) {
-    const int y0 = r.bottom - kSetPillBar;
-    a = {r.left + 22, y0, r.left + 22 + 180, y0 + 34};
-    b = {a.right + 10, y0, a.right + 10 + 220, y0 + 34};
-    c = {b.right + 10, y0, b.right + 10 + 210, y0 + 34};
+static std::wstring NewLabel(int days) {
+    return L"Neue: " + std::to_wstring(days) + (days == 1 ? L" Tag" : L" Tage");
+}
+
+// Position der vier Felder in der Leiste unter dem Text der Zeile (logische Einheiten): Intervall, Groesse, neue Downloads, Temp und System.
+// Zusammen passen sie auch in die kleinste Fensterbreite.
+static void SettingPills(const RECT& r, RECT& a, RECT& b, RECT& n, RECT& c) {
+    const int y0 = r.bottom - kSetPillBar, gap = 8, extra = std::clamp((int)(r.right - r.left) - 660, 0, 100) / 4;
+    a = {r.left + 22, y0, r.left + 22 + 134 + extra, y0 + 34};
+    b = {a.right + gap, y0, a.right + gap + 146 + extra, y0 + 34};
+    n = {b.right + gap, y0, b.right + gap + 142 + extra, y0 + 34};
+    c = {n.right + gap, y0, n.right + gap + 174 + extra, y0 + 34};
 }
 
 static void DrawPill(HDC dc, const RECT& p, const std::wstring& text, bool enabled, bool menu = true) {
@@ -1078,7 +1119,7 @@ static void PaintWindow(HWND h) {
         static const wchar_t* kSetText[kSettings] = {
             L"Startet beim Anmelden unsichtbar im System-Tray (neben der Uhr).",
             L"X minimiert in den Tray. Beenden über „Beenden“ oder Rechtsklick auf das Symbol.",
-            L"Fragt im gewählten Intervall und räumt Downloads in den Papierkorb (kleine Dateien ausnehmbar). Optional auch Temp-Dateien und Caches.",
+            L"Räumt nach Rückfrage in den Papierkorb. „Neue“: So lange bleiben frische Downloads immer liegen.",
             L"Aus = dunkles Design (wie bisher), an = helles Design. Der Wechsel gilt sofort.",
             L"Der Besen in der Kopfzeile fegt beim Start und beim Aufräumen.",
             L"Findet doppelte Downloads. Deine Dateien in anderen Ordnern bleiben immer unberührt.",
@@ -1110,8 +1151,9 @@ static void PaintWindow(HWND h) {
             SetTextColor(dc, kMuted);
             DrawTextW(dc, kSetText[i], -1, &tr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
             if (i == kSetAutoRow) {  // Auswahlmenues: Intervall und Groessengrenze
-                RECT pa, pb, pc;
-                SettingPills(r, pa, pb, pc);
+                RECT pa, pb, pn, pc;
+                SettingPills(r, pa, pb, pn, pc);
+                DrawPill(dc, pn, NewLabel(KeepNewDays()), true);  // gilt auch, wenn das automatische Aufraeumen aus ist
                 DrawPill(dc, pa, IntervalLabel(AutoDays()), g_set[i]);
                 DrawPill(dc, pb, KeepLabel(KeepBelowMB()), g_set[i]);
                 DrawPill(dc, pc, GetFlag(L"AutoExtra", false) ? L"Temp & System: An" : L"Temp & System: Aus", g_set[i], false);

@@ -2,7 +2,7 @@
 // ---- Splash-Screen beim Start: kleines Fenster mit Logo, der Besen faegt von links nach rechts, darunter "wird geladen" ----
 // Danach erscheint das Hauptfenster, und das Splash-Fenster blendet sanft darueber aus. Die Analyse laeuft schon im Hintergrund.
 constexpr int kSplashW = 460, kSplashH = 320;
-constexpr ULONGLONG kSplashMs = 1250, kSplashFadeInMs = 220, kSplashFadeOutMs = 280;
+constexpr ULONGLONG kSplashMs = 650, kSplashFadeInMs = 120, kSplashFadeOutMs = 150;
 static float g_splashP = 0.f;
 
 static LRESULT CALLBACK SplashProc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -77,7 +77,7 @@ static bool RunSplash(HINSTANCE inst, HWND mainWnd) {
         alive = pump();
         const double fade = std::min(1.0, (double)t / kSplashFadeInMs);
         SetLayeredWindowAttributes(sp, 0, (BYTE)std::lround(255 * fade), LWA_ALPHA);
-        g_splashP = (float)std::clamp(((double)t - 120.0) / (kSplashMs - 220.0), 0.0, 1.0);
+        g_splashP = (float)std::clamp(((double)t - 60.0) / (kSplashMs - 110.0), 0.0, 1.0);
         InvalidateRect(sp, nullptr, FALSE);
         UpdateWindow(sp);
         MsgWaitForMultipleObjects(0, nullptr, FALSE, 8, QS_ALLINPUT);

@@ -293,6 +293,7 @@ static void FilterAutostart() {
     for (int i = 0; i < (int)Cur().size(); ++i)
         if (ql.empty() || LowerW(Cur()[i].name).find(ql) != std::wstring::npos) g_autoVis.push_back(i);
     g_aHover = -1;
+    g_aItem = -1;
 }
 
 static void PopulateAutostart() {
@@ -319,7 +320,7 @@ static int AutoRowAt(int y) {
 // Es laeuft in einem eigenen Konsolenfenster mit Fortschritt; das Fenster zu schliessen bricht ab. Dateien auf dem Laufwerk bleiben unberuehrt.
 static bool StartFreeSpaceWipe(HWND owner, wchar_t letter) {
     wchar_t up = (wchar_t)towupper(letter);
-    std::wstring q = std::wstring(L"Der freie Speicher von Laufwerk ") + up + L": wird dreimal überschrieben (0x00, 0xFF, Zufall), damit gelöschte Dateien nicht wiederherstellbar sind. Deine Dateien bleiben unberührt.\n@NDas kann je nach Größe Stunden dauern, belastet das Laufwerk und füllt es während des Laufs vorübergehend. Ein Konsolenfenster zeigt den Fortschritt; schließt du es, bricht der Vorgang ab.\n@NBei SSDs bringt das wenig (der Speicher verschiebt Daten intern) und verbraucht Schreibzyklen; dort hilft Verschlüsselung (BitLocker) mehr.\n@NStarten?";
+    std::wstring q = std::wstring(L"Der freie Speicher von Laufwerk ") + up + L": wird dreimal überschrieben (0x00, 0xFF, Zufall), damit gelöschte Dateien nicht wiederherstellbar sind. Deine Dateien bleiben unberührt.\n\nDas kann je nach Größe Stunden dauern, belastet das Laufwerk und füllt es während des Laufs vorübergehend. Ein Konsolenfenster zeigt den Fortschritt; schließt du es, bricht der Vorgang ab.\n\nBei SSDs bringt das wenig (der Speicher verschiebt Daten intern) und verbraucht Schreibzyklen; dort hilft Verschlüsselung (BitLocker) mehr.\n\nStarten?";
     if (AppBox(owner, q.c_str(), L"Freien Speicher überschreiben", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return false;
     wchar_t sys[MAX_PATH]{};
     GetSystemDirectoryW(sys, MAX_PATH);
@@ -334,6 +335,18 @@ static bool StartFreeSpaceWipe(HWND owner, wchar_t letter) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return true;
+}
+
+static void BuildGroupCards(int cat);  // seiten.inc
+
+// Aufgeklappte Gruppen-Kachel: Index der Datei in g_items an der Fensterposition y, sonst -1
+static int FileAt(int vis, int y) {
+    if (!IsFilePage(g_page) || vis < 0 || vis >= (int)g_autoVis.size()) return -1;
+    const AutoEntry& e = g_grp[g_autoVis[vis]];
+    const double yl = (y + g_aScroll) / g_ui - RowTopL(vis) - RowH() - kFileTop;
+    if (!e.open || yl < 0) return -1;
+    const int k = (int)(yl / kFileH);
+    return k < e.cnt && e.first + k < (int)g_items.size() ? e.first + k : -1;
 }
 
 static LRESULT CALLBACK AutoListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -372,7 +385,12 @@ static LRESULT CALLBACK AutoListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (top * g_ui > cr.bottom) break;
             const AutoEntry& e = Cur()[g_autoVis[i]];
             const bool hot = g_aHover == i;
-            RECT card{0, top, W - 2, top + RowHOf(i)};
+            RECT card{0, top, W - 2, top + rowH};
+            const int viewH = (int)std::ceil(cr.bottom / g_ui);
+            if (IsFilePage(g_page) && e.open) {  // kann bei tausenden Dateien sehr hoch werden: nur den sichtbaren Teil zeichnen
+                card.top = std::max<LONG>(card.top, -40);
+                card.bottom = std::min<LONG>(card.bottom, viewH + 40);
+            }
             FillRound(dc, card, hot ? kCardHot : kCard, 18);
             if (e.drive) {  // Laufwerks-Karte: Name, Belegung als Balken, Gesundheitszeile
                 const int lx = 22, rx = card.right - 22;
@@ -437,6 +455,13 @@ static LRESULT CALLBACK AutoListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             DrawTextW(dc, e.want ? (e.sub.empty() ? L"An" : L"Leeren") : L"Aus", -1, &lab, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             const bool autoPage = g_page == kAutoPage;
             int textRight = lab.left - 8;
+            if (IsFilePage(g_page)) {  // Pfeil: Klick auf die Kachel zeigt die einzelnen Dateien
+                RECT ar{lab.left - 26, top, lab.left - 2, top + RowH()};
+                SelectObject(dc, g_fIcon);
+                SetTextColor(dc, hot ? kText : kMuted);
+                DrawTextW(dc, e.open ? L"\xE70E" : L"\xE70D", -1, &ar, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                textRight = ar.left - 8;
+            }
             if (autoPage && e.want && !e.missing && e.impact) {  // Startauswirkung als kleines Etikett links vom Schalter
                 static const wchar_t* kImp[] = {L"", L"Niedrig", L"Mittel", L"Hoch"};
                 const COLORREF ic = e.impact == 1 ? kGood : e.impact == 2 ? kWarn : kBad;
@@ -481,6 +506,39 @@ static LRESULT CALLBACK AutoListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 DrawFit(dc, g_fSm, kSub, tx, top + RowH() + 2, card.right - 20, L"Pfad:  " + (e.exePath.empty() ? e.cmd : e.exePath));
                 DrawFit(dc, g_fSm, kMuted, tx, top + RowH() + 24, card.right - 20, l2);
             }
+            if (IsFilePage(g_page) && e.open) {  // einzelne Dateien mit Haken, Name und Groesse
+                RECT sep{tx, top + RowH() - 2, right, top + RowH() - 1};
+                FillRound(dc, sep, kTrack, 1);
+                const int y0 = top + RowH() + kFileTop;
+                for (int k = std::max(0, -y0 / kFileH); k < e.cnt && e.first + k < (int)g_items.size(); ++k) {
+                    const int idx = e.first + k, y = y0 + k * kFileH;
+                    if (y > viewH) break;
+                    const bool on = g_itemOn[idx] != 0;
+                    if (idx == g_aItem) FillRound(dc, RECT{tx - 8, y, right + 6, y + kFileH}, kTrack, 10);
+                    RECT cb{tx, y + 6, tx + 18, y + 24};
+                    FillRound(dc, cb, on ? RGB(34, 197, 94) : kSwitchOff, 6);
+                    if (on) {
+                        POINT tick[3] = {{tx + 4, y + 15}, {tx + 8, y + 19}, {tx + 14, y + 11}};
+                        HPEN pen = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
+                        HGDIOBJ op = SelectObject(dc, pen);
+                        Polyline(dc, tick, 3);
+                        SelectObject(dc, op);
+                        DeleteObject(pen);
+                    }
+                    std::wstring size;
+                    {
+                        std::lock_guard<std::mutex> lk(g_statMx);
+                        if (auto it = g_sizeCache.find(g_items[idx].wstring()); it != g_sizeCache.end()) size = FormatSize(it->second);
+                    }
+                    RECT zr{right - 100, y, right, y + kFileH};
+                    SelectObject(dc, g_fSm);
+                    SetTextColor(dc, kMuted);
+                    DrawTextW(dc, size.c_str(), -1, &zr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                    RECT nr{tx + 28, y, zr.left - 8, y + kFileH};
+                    SetTextColor(dc, on ? kText : kMuted);
+                    DrawTextW(dc, ItemLabel(PageCat(g_page), g_items[idx]).c_str(), -1, &nr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+                }
+            }
         }
         ResetLogical(dc);
         BitBlt(wdc, 0, 0, cr.right, cr.bottom, dc, 0, 0, SRCCOPY);
@@ -497,6 +555,13 @@ static LRESULT CALLBACK AutoListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_MOUSEWHEEL:
         g_aScroll -= GET_WHEEL_DELTA_WPARAM(w) * step / 120;
         UpdateAutoScroll();
+        {   // unter der ruhenden Maus liegt jetzt eine andere Zeile: neu bestimmen, sonst traefe der naechste Klick die alte
+            POINT p{(short)LOWORD(l), (short)HIWORD(l)};
+            RECT cr;
+            GetClientRect(h, &cr);
+            ScreenToClient(h, &p);
+            if (PtInRect(&cr, p)) SendMessageW(h, WM_MOUSEMOVE, 0, MAKELPARAM(p.x, p.y));
+        }
         return 0;
     case WM_MOUSEMOVE: {
         RECT cr;
@@ -504,9 +569,11 @@ static LRESULT CALLBACK AutoListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         const int x = (short)LOWORD(l), y = (short)HIWORD(l);
         const int row = AutoRowAt(y);
         const bool tg = row >= 0 && g_page != kDrivePage && x >= cr.right - D(g_page == kUninstPage ? 176 : 140) && (y + g_aScroll - D(RowTopL(row))) < D(RowH());  // nicht im aufgeklappten Detailbereich
-        if (row != g_aHover || tg != g_aHotToggle) {
-            if (row != g_aHover && g_ttList) SendMessageW(g_ttList, TTM_POP, 0, 0);  // Tooltip fuer die neue Zeile neu aufbauen
+        const int item = FileAt(row, y);
+        if (row != g_aHover || tg != g_aHotToggle || item != g_aItem) {
+            if ((row != g_aHover || item != g_aItem) && g_ttList) SendMessageW(g_ttList, TTM_POP, 0, 0);  // Tooltip fuer die neue Zeile neu aufbauen
             g_aHover = row;
+            g_aItem = item;
             g_aHotToggle = tg;
             InvalidateRect(h, nullptr, FALSE);
         }
@@ -516,11 +583,12 @@ static LRESULT CALLBACK AutoListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_MOUSELEAVE:
         g_aHover = -1;
+        g_aItem = -1;
         g_aHotToggle = false;
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     case WM_SETCURSOR:
-        if ((g_aHotToggle || ((g_page == kDrivePage || g_page == kAutoPage) && g_aHover >= 0)) && LOWORD(l) == HTCLIENT) { SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32649))); return TRUE; }
+        if ((g_aHotToggle || ((g_page == kDrivePage || g_page == kAutoPage || IsFilePage(g_page)) && g_aHover >= 0)) && LOWORD(l) == HTCLIENT) { SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32649))); return TRUE; }
         break;
     case WM_LBUTTONDOWN:
         if (g_page == kDrivePage && g_aHover >= 0 && g_aHover < (int)g_autoVis.size()) {   // Knopf "Leerraum ueberschreiben" rechts unten auf der Karte
@@ -542,6 +610,18 @@ static LRESULT CALLBACK AutoListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (g_aHover >= 0 && g_aHotToggle && g_aHover < (int)g_autoVis.size()) PostMessageW(GetParent(h), WM_UNINSTALL, (WPARAM)g_autoVis[g_aHover], 0);
             return 0;
         }
+        if (IsFilePage(g_page)) {  // Gruppen-Kachel: Haken einer Datei, Schalter der ganzen Gruppe oder auf- und zuklappen
+            if (g_aHover < 0 || g_aHover >= (int)g_autoVis.size()) return 0;
+            AutoEntry& e = g_grp[g_autoVis[g_aHover]];
+            const int item = FileAt(g_aHover, (short)HIWORD(l));
+            if (item >= 0) g_itemOn[item] = !g_itemOn[item];
+            else if (g_aHotToggle) std::fill_n(g_itemOn.begin() + e.first, e.cnt, (char)!e.want);
+            else if (((short)HIWORD(l) + g_aScroll) / g_ui - RowTopL(g_aHover) < RowH()) e.open = !e.open;
+            else return 0;
+            BuildGroupCards(PageCat(g_page));
+            UpdateAutoScroll();
+            return 0;
+        }
         if (g_aHover >= 0 && g_aHotToggle && g_aHover < (int)g_autoVis.size()) {
             AutoEntry& e = Cur()[g_autoVis[g_aHover]];
             if (e.avail) e.want = !e.want;
@@ -559,7 +639,8 @@ static LRESULT CALLBACK AutoListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             static std::wstring tip;
             auto* di = (NMTTDISPINFOW*)l;
             tip.clear();
-            if (g_aHover >= 0 && g_aHover < (int)g_autoVis.size()) tip = Cur()[g_autoVis[g_aHover]].cmd;
+            if (g_aItem >= 0 && g_aItem < (int)g_items.size()) tip = g_items[g_aItem].wstring();
+            else if (g_aHover >= 0 && g_aHover < (int)g_autoVis.size()) tip = Cur()[g_autoVis[g_aHover]].cmd;
             di->lpszText = tip.data();
             return 0;
         }
