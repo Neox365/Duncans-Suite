@@ -211,6 +211,13 @@
 
 
 [DuncansTidy.exe]
+## 2.1.0 | 2026-12-24
+- Neu: Neue Downloads bleiben liegen. „Optimieren“ und das automatische Aufräumen lassen alles aus den letzten 7 Tagen in Ruhe (in den Einstellungen unter „Neue“ änderbar). Halbfertige Downloads sind immer mindestens 7 Tage geschützt.
+- Neu: Auf der Seite Downloads haben sie eine eigene Kachel „Neue Downloads“. Sie ist zu Beginn aus.
+- Neu: Ein Klick auf eine Kachel (Downloads, Temp, System) zeigt ihre Dateien mit Größe. Einzelne Dateien lassen sich abwählen.
+- Geändert: Tidy startet schneller, die Startanimation ist etwa halb so lang.
+- Fix: Nach dem Scrollen mit dem Mausrad trifft ein Klick wieder die richtige Zeile.
+- Fix: Die Hilfetexte zu Systemdateien und Browser stimmen wieder, und in der Rückfrage zu „Leerraum überschreiben“ stehen keine falschen Zeichen mehr.
 ## 2.0.3 | 2026-12-23
 - Fix: „Beenden“ während einer Bereinigung hält sauber an: Die aktuelle Datei wird noch fertig, ein dafür beendeter Explorer startet wieder, dann schließt sich Tidy.
 - Fix: „Analyse läuft …“ bleibt nach einem Fehler nicht mehr stehen.
