@@ -444,11 +444,13 @@ static CatStat ScanCategory(int cat, std::unordered_map<std::wstring, unsigned l
         }
         return s;
     }
-    for (const auto& p : ListItems(cat, cat == CAT_SYS && DeepOn())) {
-        ++s.count;
+    const int newDays = KeepNewDays();
+    for (const auto& p : ListItems(cat, cat == CAT_SYS && DeepOn(), true)) {
         const unsigned long long sz = PathSize(p);
-        s.bytes += sz;
         if (sizes) (*sizes)[p.wstring()] = sz;
+        if (cat == CAT_DL && IsFreshDownload(p, newDays)) continue;  // nur vermessen: neue Downloads zaehlen nicht zum Aufraeumbaren
+        ++s.count;
+        s.bytes += sz;
     }
     return s;
 }

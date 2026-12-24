@@ -205,6 +205,11 @@ static void CloseBrowserGracefully(const wchar_t* exe) {
 }
 static int ShowBrowserPrompt(HWND owner, const std::wstring& names);
 static std::atomic<bool> g_quickBusy{false};   // Schnell-Reinigung aus dem Tray laeuft
+static std::wstring NewDaysText() {
+    const int d = KeepNewDays();
+    return d == 1 ? std::wstring(L"letzte 24 Stunden") : L"letzte " + std::to_wstring(d) + L" Tage";
+}
+
 static void DoClean(HWND h) {
     if (g_quickBusy && g_page != kAutoPage) {
         AppBox(h, L"Die Schnell-Reinigung läuft noch. Bitte einen Moment warten.", kApp, MB_OK | MB_ICONINFORMATION);
@@ -227,7 +232,8 @@ static void DoClean(HWND h) {
                          L") – landen im Papierkorb" + TopPreview(dl, CAT_DL) + L"\n • Temp-Dateien: " + std::to_wstring(t.count) + L" (" + FormatSize(t.bytes) +
                          L") – endgültig" + TopPreview(items, CAT_TEMP) + L"\n • Systemdateien: " + std::to_wstring(s.count) + L" (" + FormatSize(s.bytes) +
                          L") – endgültig" + (DeepOn() ? std::wstring() : TopPreview(sys, CAT_SYS)) +
-                         L"\n\nGeschützte Dateien (Schutzliste) bleiben erhalten. Temp- und Systemdateien lassen sich nicht wiederherstellen.";
+                         L"\n\nGeschützte Dateien (Schutzliste)" + (KeepNewDays() ? L" und neue Downloads (" + NewDaysText() + L")" : std::wstring()) +
+                         L" bleiben erhalten. Temp- und Systemdateien lassen sich nicht wiederherstellen.";
         if (DeepOn()) q += L"\n\nUltra-Tiefenreinigung – Systemdateien im Detail:" + DeepPreview(sys);
         if (AppBox(h, q.c_str(), L"Optimieren", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
         if (DeepOn()) AskExplorerReset(h, sys);
@@ -300,10 +306,13 @@ static void DoClean(HWND h) {
     }
     int cat = PageCat(g_page);
     std::vector<fs::path> chosen;
-    for (int i = 0; i < (int)g_items.size(); ++i) {
-        bool on = false;  // Kacheln: der Schalter der Gruppe gilt fuer alle ihre Eintraege
-        for (const auto& e : g_grp) if (e.level == g_itemGroup[i]) on = e.want;
-        if (on) chosen.push_back(g_items[i]);
+    int older = 0, olderOn = 0, freshOn = 0;  // Downloads: aeltere (gesamt und gewaehlt) und ausdruecklich eingeschaltete neue
+    for (size_t i = 0; i < g_items.size(); ++i) {
+        const bool fresh = IsFreshGroup(cat, g_itemGroup[i]);
+        if (!fresh) ++older;
+        if (!g_itemOn[i]) continue;
+        ++(fresh ? freshOn : olderOn);
+        chosen.push_back(g_items[i]);
     }
     const bool ultra = cat == CAT_SYS && UltraOn();  // Ultra: zusaetzlich DISM, Schattenkopien, Ereignisprotokolle (auch ohne Dateien)
     if (chosen.empty() && !ultra) {
@@ -329,9 +338,11 @@ static void DoClean(HWND h) {
     wchar_t q[256];  // Satzbau ist je Sprache verschieden: ganzer Satz als Format
     swprintf_s(q, cat == CAT_DL ? L"%d von %d Einträgen in den Papierkorb verschieben?" : L"%d von %d Einträgen ENDGÜLTIG löschen? (nicht wiederherstellbar)",
                (int)chosen.size(), (int)g_items.size());
+    std::wstring ask = q;
+    if (freshOn) ask += L"\n\nDarunter " + (freshOn == 1 ? std::wstring(L"1 neuer Download.") : std::to_wstring(freshOn) + L" neue Downloads.");
 
-    if (AppBox(h, q, kApp, MB_YESNO | (cat == CAT_DL ? MB_ICONQUESTION : MB_ICONWARNING)) != IDYES) return;
-    bool all = chosen.size() >= g_items.size();
+    if (AppBox(h, ask.c_str(), kApp, MB_YESNO | (cat == CAT_DL ? MB_ICONQUESTION : MB_ICONWARNING)) != IDYES) return;
+    const bool all = older > 0 && olderOn == older;  // neue Downloads duerfen liegen bleiben, der Zaehler beginnt trotzdem neu
     StartClean(h, std::move(chosen), cat != CAT_DL, all, cat);  // Ergebnis kommt per WM_CLEAN_DONE
 }
 
@@ -348,7 +359,7 @@ static const wchar_t* PageTip() {
     case 1: return L"Dateien in deinem Downloads-Ordner. Beim Löschen landen sie im Papierkorb.\nKlick für die genaue Übersicht.";
     case 2: return L"Temporäre Dateien von Programmen. Werden endgültig gelöscht.\nKlick für die genaue Übersicht.";
     case 3: return L"Vorschaubild-Cache und Absturzberichte von Windows.\nKlick für die genaue Übersicht.";
-    case kBrowserPage: return L"Zwischenspeicher (Cache) deiner Browser. Keine Passwörter oder Cookies.\nKlick für die genaue Übersicht.";
+    case kBrowserPage: return L"Zwischenspeicher (Cache) deiner Browser. Verlauf und Cookies nur, wenn du sie einschaltest.\nKlick für die genaue Übersicht.";
     case kDrivePage: return L"Belegung und Zustand deiner Laufwerke. Nur Anzeige.\nKlick für die genaue Übersicht.";
     case kUninstPage: return L"Installierte Programme. Deinstallieren startet den Uninstaller des Programms.\nKlick für die genaue Übersicht.";
     default: return L"Programme, die mit Windows starten. Hier ein- und ausschaltbar.\nKlick für die genaue Übersicht.";

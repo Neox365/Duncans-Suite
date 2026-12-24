@@ -56,6 +56,8 @@ static bool NavGrouped(int i) { return i >= 5 && i <= 7; }
 static bool NavHidden(int i) { return i >= 2 && i <= 4; }  // Temp, Systemdateien, Browser: stecken als Reiter in "Aufraeumen" (Seite 1)
 static bool IsCleanPage(int p) { return p >= 1 && p <= 4; }
 static std::vector<fs::path> g_items;
+static std::vector<char> g_itemOn;     // parallel zu g_items: 1 = wird aufgeraeumt (Schalter der Kachel oder Haken der einzelnen Datei)
+static bool IsFilePage(int p) { return p >= 1 && p <= 3; }  // Downloads, Temp, Systemdateien: Gruppen-Kacheln, die sich aufklappen lassen
 constexpr int kTiles = 7;  //Kacheln der Uebersicht: eine pro Seite ausser der Uebersicht selbst
 static_assert(kTiles == kPages - 2, "Eine Kachel pro Seite (ohne Uebersicht und Einstellungen)");
 constexpr int kShownTiles = CAT_N;  // auf der Uebersicht nur die vier Kernbereiche (Downloads, Temp, Systemdateien, Browser-Cache); der Rest ist ueber die Seitenleiste erreichbar

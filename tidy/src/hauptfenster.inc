@@ -294,7 +294,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         g_listFailed = r.failed;
         g_items = std::move(r.items);
         g_itemGroup = std::move(r.groups);
-        BuildGroupCards(r.cat, false);
+        RestoreSelection(r.cat);
+        BuildGroupCards(r.cat);
         g_aScroll = 0;
         FilterAutostart();
         UpdateAutoScroll();
@@ -440,9 +441,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         if (g_page == kSettingsPage && g_setHot >= 0) {
-            if (g_setHot == kSetAutoRow) {  // Klick auf eines der beiden Auswahlfelder statt auf den Schalter
-                RECT pa, pb, pc;
-                SettingPills(g_setRow[kSetAutoRow], pa, pb, pc);
+            if (g_setHot == kSetAutoRow) {  // Klick auf eines der Auswahlfelder statt auf den Schalter
+                RECT pa, pb, pn, pc;
+                SettingPills(g_setRow[kSetAutoRow], pa, pb, pn, pc);
                 const POINT p{(LONG)((short)LOWORD(l) / g_ui), (LONG)((short)HIWORD(l) / g_ui)};
                 if (PtInRect(&pa, p)) {
                     std::vector<std::wstring> labels;
@@ -453,6 +454,24 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                     }
                     const int pick = PickFromMenu(h, pa, labels, cur);
                     if (pick >= 0) { SetInt(L"AutoDays", kIntervalChoices[pick]); InvalidateRect(h, nullptr, FALSE); }
+                    return 0;
+                }
+                if (PtInRect(&pn, p)) {  // wie lange neue Downloads liegen bleiben
+                    std::vector<std::wstring> labels;
+                    int cur = -1;
+                    for (int i = 0; i < (int)std::size(kNewChoices); ++i) {
+                        const int d = kNewChoices[i];
+                        labels.push_back(!d ? std::wstring(L"Kein Schutz: auch neue Downloads werden aufgeräumt")
+                                            : L"Downloads der letzten " + (d == 1 ? std::wstring(L"24 Stunden") : std::to_wstring(d) + L" Tage") + L" bleiben liegen");
+                        if (d == KeepNewDays()) cur = i;
+                    }
+                    const int pick = PickFromMenu(h, pn, labels, cur);
+                    if (pick >= 0 && kNewChoices[pick] != KeepNewDays()) {
+                        SetInt(L"KeepNewDays", kNewChoices[pick]);
+                        g_scanned = false;  // die Zahlen der Uebersicht aendern sich
+                        ScanAllAsync(h);
+                        InvalidateRect(h, nullptr, FALSE);
+                    }
                     return 0;
                 }
                 if (PtInRect(&pc, p)) {  // Temp & Systemdateien beim Auto-Clean: beim Einschalten vorher genau zeigen, was geloescht wird
@@ -594,7 +613,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (g_scanAgain) ScanAllAsync(h);
         if (g_page == 0) LoadAutostart();
         if (!g_busy && !g_listLoading && (PageCat(g_page) >= 0 && PageCat(g_page) != CAT_BROWSER)) {  // Groessen sind jetzt bekannt
-            BuildGroupCards(PageCat(g_page), true);
+            BuildGroupCards(PageCat(g_page));
             FilterAutostart();
             UpdateAutoScroll();
         }
@@ -645,7 +664,16 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             FilterAutostart();
             UpdateAutoScroll();
             InvalidateRect(h, nullptr, FALSE);
-        } else if (id == ID_TOGGLE && (g_page == kAutoPage || g_page == kBrowserPage || (g_page >= 1 && g_page <= 3))) {
+        } else if (id == ID_TOGGLE && IsFilePage(g_page)) {  // neue Downloads schaltet "Alle" nicht mit ein (ausser es gibt nur solche)
+            const int cat = PageCat(g_page);
+            bool onlyFresh = true, anyOff = false;
+            for (int g : g_itemGroup) if (!IsFreshGroup(cat, g)) onlyFresh = false;
+            auto counts = [&](size_t i) { return onlyFresh || !IsFreshGroup(cat, g_itemGroup[i]); };
+            for (size_t i = 0; i < g_items.size(); ++i) if (counts(i) && !g_itemOn[i]) anyOff = true;
+            for (size_t i = 0; i < g_items.size(); ++i) if (!anyOff || counts(i)) g_itemOn[i] = anyOff;
+            BuildGroupCards(cat);
+            UpdateAutoScroll();
+        } else if (id == ID_TOGGLE && (g_page == kAutoPage || g_page == kBrowserPage)) {
             bool anyOff = false;
             const bool brow = g_page == kBrowserPage;   // dort nur die Caches: Cookies und Verlauf werden nie versehentlich mitgewaehlt
             for (int i : g_autoVis) if (Cur()[i].avail && !(brow && Cur()[i].bkind) && !Cur()[i].want) anyOff = true;

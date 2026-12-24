@@ -17,7 +17,8 @@ struct AutoEntry {
     std::wstring exePath, publisher;       // Autostart und Programme: aufgeloeste Datei (bzw. Symbolquelle) und Herausgeber
     std::wstring uninst;                   // nur Programme: Deinstallationsbefehl aus der Registry
     int impact = 0;                        // nur Autostart: 0 = unbekannt, 1 = niedrig, 2 = mittel, 3 = hoch (Schaetzung nach Programmgroesse)
-    bool open = false;                     // nur Autostart: Details aufgeklappt
+    bool open = false;                     // Autostart: Details aufgeklappt; Gruppen-Kacheln: Dateiliste aufgeklappt
+    int first = 0, cnt = 0;                // nur Gruppen-Kacheln: Bereich der Gruppe in g_items
     const wchar_t* glyph = nullptr;        // nur Gruppen-Kacheln (Temp, Systemdateien): Symbol und Farbe links
     COLORREF col = 0;
 };
@@ -457,6 +458,7 @@ static void StartBrowserScan(HWND h) {
 static HWND g_alist, g_search, g_ttList;
 static int g_aScroll = 0, g_aHover = -1;  // Scrollposition (Pixel) und Zeile unter der Maus
 static bool g_aHotToggle = false;
+static int g_aItem = -1;  // aufgeklappte Gruppen-Kachel: Index in g_items unter der Maus
 static RECT g_infoRect{}, g_searchCard{};  // logische Koordinaten; Info-Icon im Seitenkopf und Rahmen des Suchfelds
 static bool g_infoHot = false;
 static RECT g_modeRect{};   // Umschalter Standard | Ultra-Tiefenreinigung in der Kopfzeile (logische Koordinaten, leer = nicht sichtbar)
@@ -465,9 +467,12 @@ constexpr int ID_SEARCH = 109, kARowBase = 60, kAGap = 8;
 static int RowH() { return g_page == kDrivePage ? 104 : (g_page >= 1 && g_page <= 3) ? 72 : g_page == kUninstPage ? 68 : kARowBase; }  // Laufwerks-Karten sind hoeher (Balken + Gesundheitszeile)
 // Autostart: eine angeklickte Karte klappt Pfad und Herausgeber auf und ist dann um kDetailH hoeher; alle anderen Seiten haben gleich hohe Karten
 constexpr int kDetailH = 48;
+constexpr int kFileH = 30, kFileTop = 4, kFileEnd = 10;  // aufgeklappte Gruppen-Kachel: Hoehe einer Datei-Zeile, Abstand darueber und darunter
 static int RowHOf(int vis) {
     int h = RowH();
     if (g_page == kAutoPage && vis >= 0 && vis < (int)g_autoVis.size() && g_auto[g_autoVis[vis]].open) h += kDetailH;
+    if (IsFilePage(g_page) && vis >= 0 && vis < (int)g_autoVis.size())
+        if (const AutoEntry& e = g_grp[g_autoVis[vis]]; e.open) h += kFileTop + e.cnt * kFileH + kFileEnd;
     return h;
 }
 static int RowTopL(int vis) {  // Oberkante der Karte vis in logischen Einheiten (ohne Scrollen)
