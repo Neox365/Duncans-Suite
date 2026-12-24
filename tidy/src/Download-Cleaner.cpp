@@ -86,7 +86,7 @@ static void Bg(std::function<void()> fn, std::function<void()> done = {}) {
 static int AppBox(HWND owner, const wchar_t* text, const wchar_t* title, UINT flags);  // eigene MessageBox im App-Design (siehe unten)
 
 // Alles in einer Uebersetzungseinheit: die Teile unten werden der Reihe nach eingebunden (Reihenfolge wichtig).
-constexpr wchar_t kVersion[] = L"2.0.3";
+constexpr wchar_t kVersion[] = L"2.1.0";
 #include "grundlagen.inc"
 #include "reinigung.inc"
 #include "signatur.inc"
