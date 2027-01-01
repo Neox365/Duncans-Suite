@@ -1,5 +1,5 @@
-// Duncan's Control - Zocken (Boost) und Privatsphaere (Privacy Shield) in einem Fenster: Seitenleiste, Uebersicht und die beiden Seiten.
-// Das Programm startet ohne Administratorrechte. Nur zum Aendern der Privatsphaere startet es sich auf Wunsch als Administrator neu.
+// Duncan's Control - Zocken (Boost), Privatsphaere (Privacy Shield) und Dienste in einem Fenster: Seitenleiste, Uebersicht und die Seiten.
+// Das Programm startet ohne Administratorrechte. Nur zum Aendern von Privatsphaere und Diensten startet es sich auf Wunsch als Administrator neu.
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>
@@ -9,13 +9,14 @@
 #include <string>
 
 #include "Pages.h"
+#include "Services.h"
 #include "../privacy/PrivacyRules.h"
 #include "../src/Icons.h"
 #include "../src/SuiteSafety.h"
 #include "../common/DarkMenus.h"
 
 #ifndef APP_VERSION
-#define APP_VERSION L"0.1.1"
+#define APP_VERSION L"0.2.0"
 #endif
 
 namespace {
@@ -24,18 +25,18 @@ constexpr COLORREF kBase = RGB(22, 23, 26), kSide = RGB(29, 31, 35), kCard = RGB
                    kText = RGB(242, 243, 245), kDim = RGB(167, 171, 180), kBlue = RGB(76, 194, 255), kBlueBg = RGB(23, 51, 74),
                    kGreen = RGB(108, 203, 143), kGreenBg = RGB(23, 58, 43), kCalm = RGB(95, 211, 179), kWarm = RGB(242, 184, 75), kHot = RGB(242, 140, 75);
 
-enum Page { P_HOME, P_BOOST, P_PRIVACY };
-enum Hit { H_NONE = -1, H_NAV0, H_NAV1, H_NAV2, H_BOOST, H_APPLY, H_DETAILS };
+enum Page { P_HOME, P_BOOST, P_PRIVACY, P_SERVICES, P_COUNT };
+enum Hit { H_NONE = -1, H_NAV0, H_BOOST = P_COUNT, H_APPLY, H_DETAILS, H_COUNT };   // 0 ... P_COUNT - 1: Seitenleiste
 
 struct App {
-    HWND hwnd = nullptr, boost = nullptr, privacy = nullptr;
+    HWND hwnd = nullptr, boost = nullptr, privacy = nullptr, services = nullptr;
     UINT dpi = 96;
     HFONT fBig = nullptr, fHead = nullptr, fBody = nullptr, fSmall = nullptr, fIcon = nullptr, fIconSmall = nullptr;
     Page page = P_HOME;
     bool elevated = false;
     int hover = H_NONE;
-    int protectedCount = 0, total = 0;
-    RECT hit[6]{};
+    int protectedCount = 0, total = 0, pauseCount = 0;
+    RECT hit[H_COUNT]{};
 } g;
 
 int S(int v) { return MulDiv(v, static_cast<int>(g.dpi), 96); }
@@ -58,6 +59,7 @@ void MakeFonts()
 void ReadPrivacy()
 {
     g.protectedCount = g.total = 0;
+    g.pauseCount = static_cast<int>(services::PauseList().size());
     for (const privacy::Setting& s : privacy::AllSettings()) {
         if (s.manualOnly) continue;                 // nur die empfohlenen zaehlen
         ++g.total;
@@ -118,8 +120,8 @@ void Paint(HDC dc, const RECT& cr)
     FillRect(dc, &line, eb);
     DeleteObject(eb);
     Text(dc, g.fHead, kText, { S(20), S(16), side.right, S(48) }, L"Duncan's Control");
-    static const struct { const wchar_t* name; wchar_t glyph; } nav[3] = { { L"Übersicht", 0xE80F }, { L"Zocken", 0xE7FC }, { L"Privatsphäre", 0xEA18 } };
-    for (int i = 0; i < 3; ++i) {
+    static const struct { const wchar_t* name; wchar_t glyph; } nav[P_COUNT] = { { L"Übersicht", 0xE80F }, { L"Zocken", 0xE7FC }, { L"Privatsphäre", 0xEA18 }, { L"Dienste", 0xE9F5 } };
+    for (int i = 0; i < P_COUNT; ++i) {
         const RECT r{ S(8), S(64) + i * S(42), side.right - S(9), S(64) + i * S(42) + S(38) };
         g.hit[i] = r;
         const bool on = g.page == i;
@@ -149,8 +151,10 @@ void Paint(HDC dc, const RECT& cr)
     Box(dc, hero, kCard, kEdge, 12);
     Badge(dc, x0 + S(16), S(42), 0xE7FC, kBlue, kBlueBg);
     Text(dc, g.fHead, kText, { x0 + S(70), S(38), x1 - S(150), S(64) }, b.busy ? L"Zock-Modus wird umgestellt …" : (b.active ? L"Zock-Modus läuft" : L"Zock-Modus ist aus"));
-    Text(dc, g.fSmall, kDim, { x0 + S(70), S(64), x1 - S(150), S(86) },
-         b.closeCount ? std::to_wstring(b.closeCount) + L" Programme werden beim Start beendet" : std::wstring(L"Programme zum Beenden wählst du unter Zocken"));
+    std::wstring plan = b.closeCount ? std::to_wstring(b.closeCount) + (b.closeCount == 1 ? L" Programm wird beim Start beendet" : L" Programme werden beim Start beendet")
+                                     : std::wstring(L"Programme zum Beenden wählst du unter Zocken");
+    if (g.pauseCount) plan += L", " + std::to_wstring(g.pauseCount) + (g.pauseCount == 1 ? L" Dienst wird angehalten" : L" Dienste werden angehalten");
+    Text(dc, g.fSmall, kDim, { x0 + S(70), S(64), x1 - S(150), S(86) }, plan);
     Button(dc, H_BOOST, { x1 - S(140), S(44), x1 - S(16), S(80) }, b.active ? L"Beenden" : L"Starten", !b.active);
 
     const boostmode::Live& l = b.live;
@@ -197,46 +201,50 @@ RECT PageRect()
 void Layout()
 {
     const RECT r = PageRect();
-    for (HWND h : { g.boost, g.privacy })
+    for (HWND h : { g.boost, g.privacy, g.services })
         if (h) MoveWindow(h, r.left, r.top, r.right - r.left, r.bottom - r.top, TRUE);
 }
+
+void RestartElevated(const wchar_t* args);
+
+HWND PageWindow(Page p) { return p == P_BOOST ? g.boost : p == P_PRIVACY ? g.privacy : p == P_SERVICES ? g.services : nullptr; }
 
 void Show(Page p)
 {
     g.page = p;
     if (p == P_PRIVACY && !g.privacy && g.elevated) g.privacy = privacypage::Create(GetModuleHandleW(nullptr), g.hwnd);
+    if (p == P_SERVICES && !g.services) g.services = servicespage::Create(GetModuleHandleW(nullptr), g.hwnd, g.elevated, [] { RestartElevated(L"--services --wait"); });
     Layout();
-    if (g.boost) ShowWindow(g.boost, p == P_BOOST ? SW_SHOW : SW_HIDE);
-    if (g.privacy) ShowWindow(g.privacy, p == P_PRIVACY ? SW_SHOW : SW_HIDE);
+    for (Page q : { P_BOOST, P_PRIVACY, P_SERVICES })
+        if (HWND h = PageWindow(q)) ShowWindow(h, q == p ? SW_SHOW : SW_HIDE);
     if (p == P_HOME) ReadPrivacy();
-    HWND focus = p == P_BOOST ? g.boost : (p == P_PRIVACY && g.privacy ? g.privacy : g.hwnd);
-    SetFocus(focus);
+    SetFocus(PageWindow(p) ? PageWindow(p) : g.hwnd);
     InvalidateRect(g.hwnd, nullptr, FALSE);
 }
 
-void RestartElevated()
+void RestartElevated(const wchar_t* args)
 {
     wchar_t exe[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     // --wait: die neue Instanz wartet, bis diese beendet ist
-    if (reinterpret_cast<INT_PTR>(ShellExecuteW(g.hwnd, L"runas", exe, L"--privacy --wait", nullptr, SW_SHOWNORMAL)) > 32)
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(g.hwnd, L"runas", exe, args, nullptr, SW_SHOWNORMAL)) > 32)
         DestroyWindow(g.hwnd);
 }
 
 void Click(int id)
 {
-    if (id >= H_NAV0 && id <= H_NAV2) Show(static_cast<Page>(id));
+    if (id >= H_NAV0 && id < P_COUNT) Show(static_cast<Page>(id));
     else if (id == H_BOOST) { Show(P_BOOST); boostpage::Toggle(); }
     else if (id == H_DETAILS) Show(P_PRIVACY);
     else if (id == H_APPLY) {
-        if (!g.elevated) RestartElevated();
+        if (!g.elevated) RestartElevated(L"--privacy --wait");
         else { Show(P_PRIVACY); privacypage::ApplyRecommended(); }
     }
 }
 
 int HitTest(POINT p)
 {
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < H_COUNT; ++i)
         if (PtInRect(&g.hit[i], p)) return i;
     return H_NONE;
 }
@@ -276,12 +284,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         MakeFonts();
         const RECT* r = reinterpret_cast<RECT*>(lp);
         SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
-        for (HWND h : { g.boost, g.privacy })
+        for (HWND h : { g.boost, g.privacy, g.services })
             if (h) { RECT page = PageRect(); SendMessageW(h, WM_DPICHANGED, wp, reinterpret_cast<LPARAM>(&page)); }
         return 0;
     }
     case WM_ACTIVATE:
-        if (LOWORD(wp) != WA_INACTIVE && g.hwnd) { boostpage::Activated(); ReadPrivacy(); InvalidateRect(hwnd, nullptr, FALSE); }
+        if (LOWORD(wp) != WA_INACTIVE && g.hwnd) { boostpage::Activated(); servicespage::Refresh(); ReadPrivacy(); InvalidateRect(hwnd, nullptr, FALSE); }
         return 0;
     case WM_MOUSEMOVE: {
         const int h = HitTest({ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) });
@@ -293,8 +301,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         break;
     case WM_LBUTTONUP: Click(HitTest({ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) })); return 0;
     case WM_MOUSEWHEEL: {                             // Mausrad an die sichtbare Seite weitergeben
-        const HWND page = g.page == P_BOOST ? g.boost : (g.page == P_PRIVACY ? g.privacy : nullptr);
-        if (page) SendMessageW(page, msg, wp, lp);
+        if (const HWND page = PageWindow(g.page)) SendMessageW(page, msg, wp, lp);
         return 0;
     }
     case WM_TIMER:
@@ -326,7 +333,7 @@ bool HasArg(const wchar_t* name)
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show)
 {
     int code = 0;
-    if (privacypage::HandleReapply(code)) return code;
+    if (privacypage::HandleReapply(code) || services::HandleCommandLine(code)) return code;
     darkmenus::Enable();
     // Dieselben Sperren wie die Einzelprogramme: nie zweimal derselbe Zock-Modus gleichzeitig
     const bool wait = HasArg(L"--wait");
@@ -335,7 +342,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show)
             HANDLE m = CreateMutexW(nullptr, TRUE, name);
             if (!m || GetLastError() != ERROR_ALREADY_EXISTS) break;
             CloseHandle(m);
-            if (wait && tries < 50) { Sleep(100); continue; }
+            if (wait && tries < 150) { Sleep(100); continue; }
             if (HWND other = FindWindowW(L"DuncansControl", nullptr)) { ShowWindow(other, SW_RESTORE); SetForegroundWindow(other); }
             else MessageBoxW(nullptr, L"Duncan's Boost läuft noch. Bitte erst schließen, dann Duncan's Control starten.", L"Duncan's Control", MB_ICONINFORMATION);
             return 0;
@@ -360,9 +367,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show)
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(g.hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
     ReadPrivacy();
+    if (g.elevated) services::RefreshCopy();
     g.boost = boostpage::Create(inst, g.hwnd);        // laeuft immer mit (Automatik, Tastenkuerzel, Overlay), auch wenn eine andere Seite offen ist
     SetTimer(g.hwnd, 1, 1000, nullptr);
-    Show(HasArg(L"--privacy") ? P_PRIVACY : P_HOME);
+    Show(HasArg(L"--privacy") ? P_PRIVACY : HasArg(L"--services") ? P_SERVICES : P_HOME);
     ShowWindow(g.hwnd, show);
     UpdateWindow(g.hwnd);
     MSG m;

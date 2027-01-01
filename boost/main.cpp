@@ -8,6 +8,7 @@
 #include <windows.h>
 #ifdef DUNCANS_CONTROL
 #include "../control/Pages.h"
+#include "../control/Services.h"
 #endif
 #include <windowsx.h>
 #include <dwmapi.h>
@@ -309,7 +310,15 @@ void StartJob(bool activate, bool autoTriggered) {
     std::thread([hwnd, cfg, activate, autoTriggered]() {
         auto* r = new JobResult();
         r->activate = activate;
+#ifdef DUNCANS_CONTROL
+        std::wstring svc;                       // Dienste zuerst wieder starten: beendete Programme brauchen sie vielleicht
+        const bool svcOk = activate || services::Resume(svc);
+#endif
         r->ok = activate ? boostmode::Activate(cfg, autoTriggered, r->note) : boostmode::Deactivate(cfg, r->note);
+#ifdef DUNCANS_CONTROL
+        r->ok = (activate ? services::Pause(svc) : svcOk) && r->ok;
+        if (!svc.empty()) r->note += L" " + svc + L".";
+#endif
         PostMessageW(hwnd, WM_JOB_DONE, 0, reinterpret_cast<LPARAM>(r));
     }).detach();
 }

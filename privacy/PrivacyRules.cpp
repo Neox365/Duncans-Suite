@@ -509,8 +509,26 @@ bool CreateRestorePoint(const std::wstring& /*description*/, std::wstring& error
     return suite_safety::CreateRestorePoint(12, error);
 }
 
-const std::vector<Setting>& AllSettings() {
-    static const std::vector<Setting> all = {
+namespace {
+    // Telemetriedienste aller SQL-Server-Instanzen auf diesem PC (SQLTELEMETRY, SQLTELEMETRY$NAME); die Namen bleiben fuer die Laufzeit gueltig
+    std::vector<ServiceOp> SqlTelemetry() {
+        static std::vector<std::wstring> names;
+        names.clear();
+        HKEY k = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services", 0, KEY_ENUMERATE_SUB_KEYS, &k) == ERROR_SUCCESS) {
+            wchar_t n[256];
+            for (DWORD i = 0, len = 256; RegEnumKeyExW(k, i, n, &len, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; ++i, len = 256)
+                if (_wcsnicmp(n, L"SQLTELEMETRY", 12) == 0 && (n[12] == 0 || n[12] == L'$')) names.push_back(n);
+            RegCloseKey(k);
+        }
+        std::vector<ServiceOp> ops;
+        for (const std::wstring& n : names) ops.push_back({ n.c_str(), SERVICE_DISABLED });
+        return ops;
+    }
+}
+
+static std::vector<Setting> BuildSettings() {
+    std::vector<Setting> all = {
         { 1, L"Telemetrie & Diagnosedaten", L"Telemetrie minimieren",
           L"Setzt die Diagnosedaten-Stufe per Richtlinie auf das Minimum (AllowTelemetry = 0). Bei Windows Home/Pro gilt dann die Stufe „Erforderlich“.",
           { { Hive::Machine, L"SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection", L"AllowTelemetry", ValType::Dword, 0, nullptr },
@@ -653,6 +671,9 @@ const std::vector<Setting>& AllSettings() {
         { 24, L"Windows-Dienste (Leistung)", L"Windows-Fehlerberichterstattung (WerSvc) deaktivieren",
           L"Deaktiviert und beendet den Dienst, der Absturzberichte an Microsoft sendet. Absturzdiagnosen von Windows entfallen.",
           {}, {}, { { L"WerSvc", SERVICE_DISABLED } }, true },
+        { 37, L"Windows-Dienste (Leistung)", L"Windows-Suche (Indexdienst) deaktivieren",
+          L"Deaktiviert und beendet den Dienst „Windows Search“, der Dateien im Hintergrund erfasst. Die Suche im Startmenü und Explorer wird dann langsamer und findet weniger.",
+          {}, {}, { { L"WSearch", SERVICE_DISABLED } }, true },
         { 32, L"App-Berechtigungen", L"Kamerazugriff für Apps sperren",
           L"Kein Programm und keine App darf die Kamera benutzen (Richtlinie „Apps dürfen auf die Kamera zugreifen“ = nicht zulassen und globaler Kameraschalter aus). Videoanrufe, Webcam-Programme und Windows Hello brauchen die Kamera.",
           { { Hive::Machine, L"SOFTWARE\\Policies\\Microsoft\\Windows\\AppPrivacy", L"LetAppsAccessCamera", ValType::Dword, 2, nullptr },
@@ -680,6 +701,18 @@ const std::vector<Setting>& AllSettings() {
           { { Hive::Machine, L"SOFTWARE\\Policies\\Microsoft\\Windows\\AppPrivacy", L"LetAppsGetDiagnosticInfo", ValType::Dword, 2, nullptr },
             { Hive::Machine, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\appDiagnostics", L"Value", ValType::String, 0, L"Deny" } }, {} },
     };
+    const std::vector<ServiceOp> sql = SqlTelemetry();      // nur zeigen, wenn SQL Server installiert ist
+    if (!sql.empty()) {
+        const auto at = std::find_if(all.begin(), all.end(), [](const Setting& s) { return s.id == 31; });
+        all.insert(at + 1, { 36, L"Telemetrie & Diagnosedaten", L"SQL-Server-Telemetrie abschalten",
+            L"Deaktiviert und beendet die Dienste, mit denen SQL Server Nutzungsdaten an Microsoft sendet (SQLTELEMETRY). Die Datenbanken, zum Beispiel für JTL-Wawi, laufen normal weiter.",
+            {}, {}, sql });
+    }
+    return all;
+}
+
+const std::vector<Setting>& AllSettings() {
+    static const std::vector<Setting> all = BuildSettings();
     return all;
 }
 

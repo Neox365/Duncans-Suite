@@ -60,6 +60,12 @@ jobs:
           cl /nologo /std:c++17 /EHsc /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX privacy\tests\RulesTest.cpp privacy\PrivacyRules.cpp src\SuiteSafety.cpp /Fe:build\PrivRulesTest.exe /Fo:build\ /link advapi32.lib ole32.lib oleaut32.lib taskschd.lib shell32.lib user32.lib
           build\PrivRulesTest.exe
 
+      - name: Test der Dienste-Logik in Duncan's Control
+        shell: cmd
+        run: |
+          cl /nologo /std:c++17 /EHsc /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX control\tests\ServicesTest.cpp control\Services.cpp src\SuiteSafety.cpp /Fe:build\ServicesTest.exe /Fo:build\ /link advapi32.lib ole32.lib oleaut32.lib taskschd.lib shell32.lib user32.lib
+          build\ServicesTest.exe
+
       - name: Test der Equalizer-Logik (Konfiguration, Profile, Frequenzkurve)
         shell: cmd
         run: |
