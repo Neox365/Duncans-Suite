@@ -26,6 +26,11 @@ static Facts Good()
     f.barMb = 16384; f.vramMb = 12288; f.gpuTemp = 60;
     f.ssdKnown = f.ssd = true;
     f.freeMb = 400 * 1024; f.diskMb = 1000 * 1024;
+    f.autostartKnown = true; f.autostart = { L"Steam", L"Discord" };
+    f.driverDate = L"28.11.2026"; f.driverDays = 34;
+    f.disks = { { L"SSD A", 0 }, { L"SSD B", 0 } };
+    f.net = 1; f.netMbit = 1000;
+    f.blueScreens = f.gpuResets = f.hardOffs = 0;
     return f;
 }
 
@@ -80,6 +85,37 @@ int main()
     CHECK(Has(Evaluate(f), Level::Tip, L"RAM-Takt") && Has(Evaluate(f), Level::Tip, L"Nur ein RAM-Riegel") && Has(Evaluate(f), Level::Tip, L"Wenig RAM"));
     CHECK(!Evaluate(Facts{}).empty());                                                // nichts auslesbar: kein Absturz
 
+    f = Good(); f.disks[1].health = 1; f.driverDays = 400; f.net = 1; f.netMbit = 100; f.blueScreens = 3; f.gpuResets = 1; f.hardOffs = 3;
+    for (int i = 0; i < 15; ++i) f.autostart.push_back(L"Programm " + std::to_wstring(i));
+    v = Evaluate(f);
+    CHECK(Has(v, Level::Bad, L"Laufwerk meldet Probleme") && !Has(v, Level::Ok, L"Zustand der Laufwerke") && Has(v, Level::Tip, L"Alter Grafiktreiber") && Has(v, Level::Tip, L"Langsames Netzwerkkabel"));
+    CHECK(Has(v, Level::Bad, L"Bluescreens") && !Has(v, Level::Tip, L"PC ging unerwartet aus") && Has(v, Level::Tip, L"Grafiktreiber abgestürzt") && !Has(v, Level::Ok, L"Abstürze"));
+    for (const Item& i : v) if (i.title == L"Voller Autostart") CHECK(i.level == Level::Tip && i.text.find(L"17 Programme") == 0 && i.text.find(L"und 5 weitere") != std::wstring::npos);
+    CHECK(Has(v, Level::Tip, L"Voller Autostart"));
+    f = Good(); f.hardOffs = 1; f.net = 2;
+    CHECK(Has(Evaluate(f), Level::Tip, L"PC ging unerwartet aus") && Has(Evaluate(f), Level::Tip, L"Du spielst über WLAN"));
+    f.laptop = true;
+    CHECK(Has(Evaluate(f), Level::Info, L"Du spielst über WLAN"));
+    f = Good(); f.blueScreens = f.gpuResets = f.hardOffs = -1;                         // Protokoll nicht lesbar: nichts behaupten
+    CHECK(!Has(Evaluate(f), Level::Ok, L"Abstürze"));
+
+    std::wstring g;
+    SYSTEMTIME now{}; now.wYear = 2027; now.wMonth = 1; now.wDay = 1; now.wHour = 15;
+    CHECK(DriverAge(L"11-28-2026", now, g) == 34 && g == L"28.11.2026");
+    CHECK(DriverAge(L"1-5-2027", now, g) == 0 && DriverAge(L"", now, g) == -1 && DriverAge(L"2-31-2026", now, g) == -1 && DriverAge(L"x-1-2026", now, g) == -1);
+
+    f = Good(); f.cpu = L"Testprozessor"; f.windows = L"Windows 11, Build 1";
+    std::wstring rep = Report(f, Evaluate(f), L"9.9.9");
+    CHECK(rep.find(L"Duncan's Control 9.9.9") != std::wstring::npos && rep.find(L"Testprozessor") != std::wstring::npos && rep.find(L"RAM: 32 GB") != std::wstring::npos && rep.size() <= 1900);
+    f.disks[0].health = 2; f.blueScreens = 3; f.driverDays = 999; f.hvci = true; f.uptimeDays = 20; f.gameModeOff = true; f.netMbit = 100;
+    rep = Report(f, Evaluate(f), L"9.9.9");
+    CHECK(rep.size() <= 1900 && rep.find(L"BREMSE - Laufwerk meldet Probleme") != std::wstring::npos);
+    CHECK(Report(f, std::vector<Item>(60, { Level::Tip, L"Titel", std::wstring(90, L'x'), L"", L"" }), L"1").size() <= 1900);
+
+    CHECK(NeverClose(L"beservice.exe") && NeverClose(L"easyanticheat_eos.exe") && NeverClose(L"vgc.exe") && NeverClose(L"msmpeng.exe") && NeverClose(L"dwm.exe") && NeverClose(L"svchost.exe"));
+    CHECK(!NeverClose(L"voicecord.exe") && !NeverClose(L"chrome.exe") && !NeverClose(L"discord.exe"));
+    CHECK(CountEvents(L"*") > 0 && CountEvents(L"*[System[Provider[@Name='Gibt-es-nicht']]]") == 0 && CountEvents(L"*[kaputt") == -1);
+
     SetConsoleOutputCP(CP_UTF8);
     const Facts real = Read({});
     for (const Item& i : Evaluate(real)) {
@@ -88,6 +124,13 @@ int main()
         WideCharToMultiByte(CP_UTF8, 0, l.c_str(), -1, b, sizeof b, nullptr, nullptr);
         std::fputs(b, stdout);
     }
+    {
+        const std::wstring r = L"--- Bericht ---\n" + Report(real, Evaluate(real), L"Test") + L"\n";
+        std::vector<char> b(r.size() * 4 + 1);
+        WideCharToMultiByte(CP_UTF8, 0, r.c_str(), -1, b.data(), static_cast<int>(b.size()), nullptr, nullptr);
+        std::printf("%s(%d Zeichen; Netz %d mit %d Mbit/s; Ereignisse %d/%d/%d)\n", b.data(), static_cast<int>(r.size()), real.net, real.netMbit, real.blueScreens, real.gpuResets, real.hardOffs);
+    }
+    CHECK(real.autostartKnown && !real.cpu.empty() && !real.windows.empty());
     CHECK(real.diskMb > 0 && real.uptimeDays >= 0);
     if (g_fail) { std::printf("%d von %d Pruefungen fehlgeschlagen\n", g_fail, g_n); return 1; }
     std::printf("PC-Check: alle %d Pruefungen bestanden\n", g_n);
