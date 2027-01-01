@@ -801,6 +801,13 @@
 - Sheets: Tabelle A–Z × 1–100 mit Formelzeile und den Funktionen SUMME, MITTELWERT, MIN, MAX und ANZAHL; Öffnen und Speichern als .csv.
 
 [DuncansControl.exe]
+## 0.2.0 | 2027-01-01
+- Neu: Seite „Dienste“. Sie zeigt Dienste anderer Programme und die Windows-Suche mit RAM-Verbrauch und kurzer Erklärung. Du kannst sie starten, beenden und die meisten auf „Nur bei Bedarf“ stellen. „Alles zurücksetzen“ stellt den alten Zustand wieder her.
+- Neu: „Beim Zocken anhalten“. Der Zock-Modus hält ausgewählte Dienste an und startet sie danach wieder, ohne jedes Mal nach Administratorrechten zu fragen.
+- Neu: Unter Privatsphäre lassen sich die SQL-Server-Telemetrie (nur sichtbar, wenn SQL Server installiert ist) und die Windows-Suche abschalten.
+- Virenschutz, Anti-Cheat, Ton, Netzwerk und VPN, Treiber, Kühlung und Spiele-Launcher sind auf der Seite „Dienste“ fest gesperrt.
+- Behoben: Bei eingeschalteten Video-Clips stürzte Control ab, wenn Windows nach Administratorrechten fragte.
+
 ## 0.1.1 | 2026-12-21
 - Behoben: Die eingebettete Seite heißt „Zocken“ statt „Duncan's Boost“.
 

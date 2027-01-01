@@ -179,6 +179,8 @@ const Meta kMeta[] = {
     { 33, L"Erweitert", L"Wirkt für alle Benutzer dieses PCs. Anrufe, Sprachchat, Diktat und Aufnahmen funktionieren danach nicht. Wird von „Alle schützen“ nicht mitgeschaltet. Der Schalter macht alles rückgängig." },
     { 34, L"Erweitert", L"Mail und Kalender aus dem Store sowie die Telefon-Verknüpfung zeigen danach keine Daten mehr; normale Programme wie Outlook oder Thunderbird sind nicht betroffen. Wird von „Alle schützen“ nicht mitgeschaltet. Der Schalter macht alles rückgängig." },
     { 35, L"Empfohlen", nullptr },
+    { 36, L"Empfohlen", L"Nach einem Update von SQL Server kann der Dienst wieder an sein, mit „Schutz automatisch erneuern“ stellt das Programm ihn wieder ab. Der Schalter macht alles rückgängig." },
+    { 37, L"Erweitert", L"Auch die Suche in Outlook findet danach weniger. Wer nur beim Spielen Ruhe will, wählt die Windows-Suche besser auf der Seite „Dienste“ von Duncan's Control zum Anhalten aus. Wird von „Alle schützen“ nicht mitgeschaltet. Der Schalter macht alles rückgängig." },
     { 13, L"Empfohlen", L"Windows installiert Treiber dann nicht mehr automatisch; Treiber-Updates müssen manuell oder über Hersteller-Tools kommen. Kann die Treibersuche über Windows Update im Duncan's Driver Updater beeinflussen (nicht geprüft). Schalter macht alles rückgängig." },
 };
 

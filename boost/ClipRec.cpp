@@ -325,6 +325,7 @@ struct Recorder::Impl {
     // Neues Bild holen und auf der Grafikkarte in lastTex ablegen. 1 neues Bild, 0 keines, -1 Duplication verloren, -2 Weg nicht moeglich (zurueck zum Arbeitsspeicher)
     int GrabGpu()
     {
+        if (!dup) return -1;                 // Neuverbinden ist gescheitert (z. B. Administrator-Rueckfrage oder Sperrbildschirm): spaeter erneut versuchen
         DXGI_OUTDUPL_FRAME_INFO info{};
         ComPtr<IDXGIResource> res;
         const HRESULT hr = dup->AcquireNextFrame(0, &info, &res);
@@ -407,6 +408,7 @@ struct Recorder::Impl {
     // holt (falls vorhanden) das neueste Bild in "last"; Rueckgabe: 1 neues Bild, 0 keines, -1 Duplication verloren
     int Grab(std::vector<BYTE>& last)
     {
+        if (!dup) return -1;                 // Neuverbinden ist gescheitert (z. B. Administrator-Rueckfrage oder Sperrbildschirm): spaeter erneut versuchen
         DXGI_OUTDUPL_FRAME_INFO info{};
         ComPtr<IDXGIResource> res;
         const HRESULT hr = dup->AcquireNextFrame(0, &info, &res);

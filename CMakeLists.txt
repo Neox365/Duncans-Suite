@@ -9,7 +9,7 @@ set(VAULT_VER "0.7.1")
 set(OFFICE_VER "0.10.0")
 set(QUICKCONVERT_VER "0.5.1")
 set(BOOST_VER "0.14.0")
-set(CONTROL_VER "0.1.1")
+set(CONTROL_VER "0.2.0")
 set(EQUALIZER_VER "0.32.1")
 
 set(CMAKE_CXX_STANDARD 17)
@@ -265,6 +265,8 @@ target_link_libraries(DuncansBoost PRIVATE user32 gdi32 shell32 ole32 dwmapi gdi
 # ---- Duncan's Control: Boost und Privacy Shield in einem Fenster ----
 add_executable(DuncansControl WIN32
     control/main.cpp
+    control/Services.cpp
+    control/ServicesPage.cpp
     boost/ClipRec.cpp
     boost/ClipAudio.cpp
     boost/Screenshot.cpp
