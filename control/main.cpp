@@ -10,13 +10,14 @@
 
 #include "Pages.h"
 #include "Services.h"
+#include "Check.h"
 #include "../privacy/PrivacyRules.h"
 #include "../src/Icons.h"
 #include "../src/SuiteSafety.h"
 #include "../common/DarkMenus.h"
 
 #ifndef APP_VERSION
-#define APP_VERSION L"0.2.0"
+#define APP_VERSION L"0.3.0"
 #endif
 
 namespace {
@@ -25,11 +26,11 @@ constexpr COLORREF kBase = RGB(22, 23, 26), kSide = RGB(29, 31, 35), kCard = RGB
                    kText = RGB(242, 243, 245), kDim = RGB(167, 171, 180), kBlue = RGB(76, 194, 255), kBlueBg = RGB(23, 51, 74),
                    kGreen = RGB(108, 203, 143), kGreenBg = RGB(23, 58, 43), kCalm = RGB(95, 211, 179), kWarm = RGB(242, 184, 75), kHot = RGB(242, 140, 75);
 
-enum Page { P_HOME, P_BOOST, P_PRIVACY, P_SERVICES, P_COUNT };
+enum Page { P_HOME, P_BOOST, P_PRIVACY, P_SERVICES, P_CHECK, P_COUNT };
 enum Hit { H_NONE = -1, H_NAV0, H_BOOST = P_COUNT, H_APPLY, H_DETAILS, H_COUNT };   // 0 ... P_COUNT - 1: Seitenleiste
 
 struct App {
-    HWND hwnd = nullptr, boost = nullptr, privacy = nullptr, services = nullptr;
+    HWND hwnd = nullptr, boost = nullptr, privacy = nullptr, services = nullptr, check = nullptr;
     UINT dpi = 96;
     HFONT fBig = nullptr, fHead = nullptr, fBody = nullptr, fSmall = nullptr, fIcon = nullptr, fIconSmall = nullptr;
     Page page = P_HOME;
@@ -120,7 +121,7 @@ void Paint(HDC dc, const RECT& cr)
     FillRect(dc, &line, eb);
     DeleteObject(eb);
     Text(dc, g.fHead, kText, { S(20), S(16), side.right, S(48) }, L"Duncan's Control");
-    static const struct { const wchar_t* name; wchar_t glyph; } nav[P_COUNT] = { { L"Übersicht", 0xE80F }, { L"Zocken", 0xE7FC }, { L"Privatsphäre", 0xEA18 }, { L"Dienste", 0xE9F5 } };
+    static const struct { const wchar_t* name; wchar_t glyph; } nav[P_COUNT] = { { L"Übersicht", 0xE80F }, { L"Zocken", 0xE7FC }, { L"Privatsphäre", 0xEA18 }, { L"Dienste", 0xE9F5 }, { L"PC-Check", 0xE9D9 } };
     for (int i = 0; i < P_COUNT; ++i) {
         const RECT r{ S(8), S(64) + i * S(42), side.right - S(9), S(64) + i * S(42) + S(38) };
         g.hit[i] = r;
@@ -201,21 +202,22 @@ RECT PageRect()
 void Layout()
 {
     const RECT r = PageRect();
-    for (HWND h : { g.boost, g.privacy, g.services })
+    for (HWND h : { g.boost, g.privacy, g.services, g.check })
         if (h) MoveWindow(h, r.left, r.top, r.right - r.left, r.bottom - r.top, TRUE);
 }
 
 void RestartElevated(const wchar_t* args);
 
-HWND PageWindow(Page p) { return p == P_BOOST ? g.boost : p == P_PRIVACY ? g.privacy : p == P_SERVICES ? g.services : nullptr; }
+HWND PageWindow(Page p) { return p == P_BOOST ? g.boost : p == P_PRIVACY ? g.privacy : p == P_SERVICES ? g.services : p == P_CHECK ? g.check : nullptr; }
 
 void Show(Page p)
 {
     g.page = p;
     if (p == P_PRIVACY && !g.privacy && g.elevated) g.privacy = privacypage::Create(GetModuleHandleW(nullptr), g.hwnd);
     if (p == P_SERVICES && !g.services) g.services = servicespage::Create(GetModuleHandleW(nullptr), g.hwnd, g.elevated, [] { RestartElevated(L"--services --wait"); });
+    if (p == P_CHECK && !g.check) g.check = checkpage::Create(GetModuleHandleW(nullptr), g.hwnd, [] { Show(P_BOOST); });
     Layout();
-    for (Page q : { P_BOOST, P_PRIVACY, P_SERVICES })
+    for (Page q : { P_BOOST, P_PRIVACY, P_SERVICES, P_CHECK })
         if (HWND h = PageWindow(q)) ShowWindow(h, q == p ? SW_SHOW : SW_HIDE);
     if (p == P_HOME) ReadPrivacy();
     SetFocus(PageWindow(p) ? PageWindow(p) : g.hwnd);
@@ -284,7 +286,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         MakeFonts();
         const RECT* r = reinterpret_cast<RECT*>(lp);
         SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
-        for (HWND h : { g.boost, g.privacy, g.services })
+        for (HWND h : { g.boost, g.privacy, g.services, g.check })
             if (h) { RECT page = PageRect(); SendMessageW(h, WM_DPICHANGED, wp, reinterpret_cast<LPARAM>(&page)); }
         return 0;
     }

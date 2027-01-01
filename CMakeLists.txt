@@ -9,7 +9,7 @@ set(VAULT_VER "0.7.1")
 set(OFFICE_VER "0.10.0")
 set(QUICKCONVERT_VER "0.5.1")
 set(BOOST_VER "0.14.0")
-set(CONTROL_VER "0.2.0")
+set(CONTROL_VER "0.3.0")
 set(EQUALIZER_VER "0.32.1")
 
 set(CMAKE_CXX_STANDARD 17)
@@ -267,6 +267,8 @@ add_executable(DuncansControl WIN32
     control/main.cpp
     control/Services.cpp
     control/ServicesPage.cpp
+    control/Check.cpp
+    control/CheckPage.cpp
     boost/ClipRec.cpp
     boost/ClipAudio.cpp
     boost/Screenshot.cpp

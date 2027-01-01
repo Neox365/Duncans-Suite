@@ -801,6 +801,11 @@
 - Sheets: Tabelle A–Z × 1–100 mit Formelzeile und den Funktionen SUMME, MITTELWERT, MIN, MAX und ANZAHL; Öffnen und Speichern als .csv.
 
 [DuncansControl.exe]
+## 0.3.0 | 2027-01-01
+- Neu: Seite „PC-Check“. Sie prüft in etwa 3 Sekunden, was deinen PC beim Spielen bremst, und erklärt, wie du es behebst. Der Check selbst ändert nichts.
+- Geprüft werden unter anderem Hertz und Anschluss des Monitors, RAM-Takt, Energiesparplan, freier Speicherplatz und Programme, die nebenbei viel Prozessor brauchen.
+- Temperatur, Anbindung und Resizable BAR der Grafikkarte zeigt der Check nur bei NVIDIA.
+
 ## 0.2.0 | 2027-01-01
 - Neu: Seite „Dienste“. Sie zeigt Dienste anderer Programme und die Windows-Suche mit RAM-Verbrauch und kurzer Erklärung. Du kannst sie starten, beenden und die meisten auf „Nur bei Bedarf“ stellen. „Alles zurücksetzen“ stellt den alten Zustand wieder her.
 - Neu: „Beim Zocken anhalten“. Der Zock-Modus hält ausgewählte Dienste an und startet sie danach wieder, ohne jedes Mal nach Administratorrechten zu fragen.

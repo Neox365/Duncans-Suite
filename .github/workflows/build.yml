@@ -65,6 +65,8 @@ jobs:
         run: |
           cl /nologo /std:c++17 /EHsc /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX control\tests\ServicesTest.cpp control\Services.cpp src\SuiteSafety.cpp /Fe:build\ServicesTest.exe /Fo:build\ /link advapi32.lib ole32.lib oleaut32.lib taskschd.lib shell32.lib user32.lib
           build\ServicesTest.exe
+          cl /nologo /std:c++17 /EHsc /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX control\tests\CheckTest.cpp control\Check.cpp boost\BoostLogic.cpp privacy\PrivacyRules.cpp src\SuiteSafety.cpp /Fe:build\CheckTest.exe /Fo:build\ /link advapi32.lib ole32.lib oleaut32.lib taskschd.lib shell32.lib user32.lib dxgi.lib powrprof.lib psapi.lib dwmapi.lib
+          build\CheckTest.exe
 
       - name: Test der Equalizer-Logik (Konfiguration, Profile, Frequenzkurve)
         shell: cmd
