@@ -1,6 +1,14 @@
+#include <winsock2.h>
+
 #include "Check.h"
 
+#include <ws2ipdef.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
 #include <dxgi.h>
+#include <shlobj.h>
+#include <wbemidl.h>
+#include <winevt.h>
 #include <powrprof.h>
 #include <wrl/client.h>
 
@@ -71,7 +79,7 @@ std::vector<Busy> Measure(const std::vector<std::wstring>& ignore)
         const auto old = a.find(p.first);
         if (p.first == self || old == a.end() || old->second.name != p.second.name || p.second.time < old->second.time) continue;
         if (p.second.name.find(L'.') == std::wstring::npos) continue;            // Kernel-Prozesse wie "System"
-        if (std::find(ignore.begin(), ignore.end(), p.second.name) != ignore.end()) continue;
+        if (NeverClose(p.second.name) || std::find(ignore.begin(), ignore.end(), p.second.name) != ignore.end()) continue;
         sum[p.second.name] += static_cast<double>(p.second.time - old->second.time) / span;
     }
     std::vector<Busy> v;
@@ -156,7 +164,175 @@ void ReadNvidia(Facts& f)
     }
     FreeLibrary(lib);
 }
+
+std::wstring RegText(HKEY root, const std::wstring& key, const wchar_t* name)
+{
+    wchar_t b[512] = {};
+    DWORD n = sizeof b - sizeof(wchar_t);
+    return RegGetValueW(root, key.c_str(), name, RRF_RT_REG_SZ, nullptr, b, &n) == ERROR_SUCCESS ? b : L"";
+}
+
+bool StartupOn(HKEY root, const wchar_t* list, const std::wstring& name)
+{
+    BYTE b[64] = {};
+    DWORD n = sizeof b;
+    const std::wstring key = std::wstring(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\") + list;
+    return RegGetValueW(root, key.c_str(), name.c_str(), RRF_RT_REG_BINARY, nullptr, b, &n) != ERROR_SUCCESS || n == 0 || !(b[0] & 1);   // ungerade = im Task-Manager ausgeschaltet
+}
+
+void ReadAutostart(Facts& f)
+{
+    auto add = [&](std::wstring n) {
+        if (n.rfind(L"electron.app.", 0) == 0) n.erase(0, 13);
+        if (n.empty() || n == L"SecurityHealth") return;                         // Windows-Sicherheit gehoert an
+        for (const auto& o : f.autostart) if (boostmode::Lower(o) == boostmode::Lower(n)) return;
+        f.autostart.push_back(n);
+    };
+    struct { HKEY root; REGSAM view; const wchar_t* list; } const keys[] = { { HKEY_CURRENT_USER, 0, L"Run" }, { HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, L"Run" }, { HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, L"Run32" } };
+    for (const auto& k : keys) {
+        HKEY h = nullptr;
+        if (RegOpenKeyExW(k.root, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_QUERY_VALUE | k.view, &h) != ERROR_SUCCESS) continue;
+        f.autostartKnown = true;
+        std::vector<wchar_t> name(16384);
+        for (DWORD i = 0;; ++i) {
+            DWORD n = static_cast<DWORD>(name.size());
+            if (RegEnumValueW(h, i, name.data(), &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+            if (StartupOn(k.root, k.list, name.data())) add(name.data());
+        }
+        RegCloseKey(h);
+    }
+    struct { HKEY root; int csidl; } const dirs[] = { { HKEY_CURRENT_USER, CSIDL_STARTUP }, { HKEY_LOCAL_MACHINE, CSIDL_COMMON_STARTUP } };
+    for (const auto& d : dirs) {
+        wchar_t dir[MAX_PATH] = {};
+        if (FAILED(SHGetFolderPathW(nullptr, d.csidl, nullptr, 0, dir))) continue;
+        WIN32_FIND_DATAW fd{};
+        const HANDLE h = FindFirstFileW((std::wstring(dir) + L"\\*").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        do {
+            std::wstring n = fd.cFileName;
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || boostmode::Lower(n) == L"desktop.ini" || !StartupOn(d.root, L"StartupFolder", n)) continue;
+            const size_t dot = n.rfind(L'.');
+            add(dot == std::wstring::npos ? n : n.substr(0, dot));
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    std::sort(f.autostart.begin(), f.autostart.end(), [](const std::wstring& a, const std::wstring& b) { return boostmode::Lower(a) < boostmode::Lower(b); });
+}
+
+void ReadDriver(Facts& f)
+{
+    const std::wstring cls = L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\";
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    for (int i = 0; i < 64 && !f.bestGpu.empty(); ++i) {
+        wchar_t sub[8];
+        swprintf_s(sub, L"%04d", i);
+        if (RegText(HKEY_LOCAL_MACHINE, cls + sub, L"DriverDesc") != f.bestGpu) continue;
+        std::wstring german;
+        const int days = DriverAge(RegText(HKEY_LOCAL_MACHINE, cls + sub, L"DriverDate"), now, german);
+        if (days >= 0 && (f.driverDays < 0 || days < f.driverDays)) { f.driverDays = days; f.driverDate = german; }   // alte Eintraege derselben Karte koennen uebrig sein
+    }
+}
+
+void ReadDisks(Facts& f)
+{
+    using Microsoft::WRL::ComPtr;
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+        ComPtr<IWbemLocator> loc;
+        ComPtr<IWbemServices> svc;
+        ComPtr<IEnumWbemClassObject> en;
+        BSTR ns = SysAllocString(L"ROOT\\Microsoft\\Windows\\Storage"), lang = SysAllocString(L"WQL"), sql = SysAllocString(L"SELECT FriendlyName, HealthStatus FROM MSFT_PhysicalDisk");
+        if (SUCCEEDED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator, reinterpret_cast<void**>(loc.GetAddressOf())))
+            && SUCCEEDED(loc->ConnectServer(ns, nullptr, nullptr, nullptr, WBEM_FLAG_CONNECT_USE_MAX_WAIT, nullptr, nullptr, svc.GetAddressOf()))
+            && SUCCEEDED(CoSetProxyBlanket(svc.Get(), RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE))
+            && SUCCEEDED(svc->ExecQuery(lang, sql, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, en.GetAddressOf()))) {
+            CoSetProxyBlanket(en.Get(), RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
+            ComPtr<IWbemClassObject> o;
+            ULONG got = 0;
+            while (f.disks.size() < 32 && en->Next(5000, 1, o.ReleaseAndGetAddressOf(), &got) == WBEM_S_NO_ERROR && got) {
+                VARIANT name, health;
+                VariantInit(&name);
+                VariantInit(&health);
+                o->Get(L"FriendlyName", 0, &name, nullptr, nullptr);
+                if (SUCCEEDED(o->Get(L"HealthStatus", 0, &health, nullptr, nullptr)) && health.vt != VT_NULL && SUCCEEDED(VariantChangeType(&health, &health, 0, VT_I4)) && health.lVal >= 0 && health.lVal <= 2)
+                    f.disks.push_back({ name.vt == VT_BSTR && name.bstrVal ? name.bstrVal : L"Laufwerk", static_cast<int>(health.lVal) });   // 5 = Zustand unbekannt, wird nicht bewertet
+                VariantClear(&name);
+                VariantClear(&health);
+            }
+        }
+        SysFreeString(ns);
+        SysFreeString(lang);
+        SysFreeString(sql);
+    }
+    if (SUCCEEDED(com)) CoUninitialize();
+}
+
+void ReadNet(Facts& f)
+{
+    DWORD idx = 0;
+    if (GetBestInterface(0x01010101, &idx) != NO_ERROR) return;                  // liest nur die Routentabelle, sendet nichts
+    MIB_IF_ROW2 row{};
+    row.InterfaceIndex = idx;
+    if (GetIfEntry2(&row) != NO_ERROR || !row.InterfaceAndOperStatusFlags.HardwareInterface) return;    // VPN und virtuelle Netze sagen nichts ueber das Kabel
+    f.net = row.Type == IF_TYPE_ETHERNET_CSMACD ? 1 : row.Type == IF_TYPE_IEEE80211 ? 2 : 0;
+    if (row.TransmitLinkSpeed != ~0ull) f.netMbit = static_cast<int>(std::min<unsigned long long>(row.TransmitLinkSpeed / 1000000, 1000000));
+}
+
+void ReadEvents(Facts& f)
+{
+    const std::wstring month = L" and TimeCreated[timediff(@SystemTime) <= 2592000000]]]";
+    f.blueScreens = CountEvents(L"*[System[Provider[@Name='Microsoft-Windows-WER-SystemErrorReporting'] and (EventID=1001)" + month);
+    f.gpuResets = CountEvents(L"*[System[Provider[@Name='Display'] and (EventID=4101)" + month);
+    f.hardOffs = CountEvents(L"*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] and (EventID=41)" + month);
+}
 }  // namespace
+
+bool NeverClose(const std::wstring& exe)
+{
+    if (boostmode::IsProtectedExe(exe)) return true;
+    static const wchar_t* const parts[] = { L"beservice", L"battleye", L"easyanticheat", L"anticheat", L"faceit", L"equ8", L"gameguard", L"gamemon", L"vgtray", L"punkbuster", L"pnkbstr",
+                                            L"mpdefender", L"avast", L"avgsvc", L"avgui", L"avguard", L"bdservicehost", L"ekrn", L"avp.exe", L"mbamservice", L"nortonsecurity", L"mcshield" };
+    static const wchar_t* const names[] = { L"vgc.exe", L"wmiprvse.exe", L"tiworker.exe", L"trustedinstaller.exe", L"mousocoreworker.exe", L"searchindexer.exe", L"wuauclt.exe", L"ntoskrnl.exe", L"duncanscontrol.exe" };
+    for (const wchar_t* p : parts) if (exe.find(p) != std::wstring::npos) return true;
+    for (const wchar_t* n : names) if (exe == n) return true;
+    return false;
+}
+
+int CountEvents(const std::wstring& xpath)
+{
+    const EVT_HANDLE q = EvtQuery(nullptr, L"System", xpath.c_str(), EvtQueryChannelPath | EvtQueryReverseDirection);
+    if (!q) return -1;
+    int n = 0;
+    EVT_HANDLE e[16];
+    DWORD got = 0;
+    while (n < 99 && EvtNext(q, 16, e, 3000, 0, &got)) {
+        for (DWORD i = 0; i < got; ++i) EvtClose(e[i]);
+        n += static_cast<int>(got);
+    }
+    const DWORD err = GetLastError();
+    EvtClose(q);
+    return n == 0 && err != ERROR_NO_MORE_ITEMS ? -1 : std::min(n, 99);
+}
+
+int DriverAge(const std::wstring& date, const SYSTEMTIME& now, std::wstring& german)
+{
+    int m = 0, d = 0, y = 0;
+    if (swscanf_s(date.c_str(), L"%d-%d-%d", &m, &d, &y) != 3 || y < 2000 || y > 3000 || m < 1 || m > 12 || d < 1 || d > 31) return -1;
+    SYSTEMTIME s{};
+    s.wYear = static_cast<WORD>(y);
+    s.wMonth = static_cast<WORD>(m);
+    s.wDay = static_cast<WORD>(d);
+    SYSTEMTIME n = now;
+    n.wHour = n.wMinute = n.wSecond = n.wMilliseconds = 0;
+    FILETIME a, b;
+    if (!SystemTimeToFileTime(&s, &a) || !SystemTimeToFileTime(&n, &b)) return -1;
+    auto val = [](const FILETIME& t) { return static_cast<long long>((static_cast<unsigned long long>(t.dwHighDateTime) << 32) | t.dwLowDateTime); };
+    wchar_t g[32];
+    swprintf_s(g, L"%02d.%02d.%04d", d, m, y);
+    german = g;
+    return static_cast<int>(std::max(0ll, (val(b) - val(a)) / 864000000000ll));
+}
 
 int RatedFromPart(const std::wstring& p)
 {
@@ -281,10 +457,59 @@ std::vector<Item> Evaluate(const Facts& f)
     }
     if (f.ssdKnown && !f.ssd) add(Level::Bad, L"Windows liegt auf einer Festplatte", L"Eine SSD macht den ganzen PC spürbar schneller und verkürzt Ladezeiten.");
     if (f.uptimeDays >= 7) add(Level::Tip, L"Lange nicht neu gestartet", L"Windows läuft seit " + N(f.uptimeDays) + L" Tagen. Nimm „Neu starten“, denn „Herunterfahren“ lädt den alten Stand oft nur wieder.");
+
+    for (const Disk& d : f.disks)
+        if (d.health == 1 || d.health == 2) add(Level::Bad, L"Laufwerk meldet Probleme", L"Windows meldet für „" + d.name + (d.health == 2 ? L"“ einen Defekt." : L"“ eine Warnung.") + L" Sichere deine Daten jetzt und plane Ersatz ein.");
+    if (!f.disks.empty() && std::all_of(f.disks.begin(), f.disks.end(), [](const Disk& d) { return d.health == 0; }))
+        add(Level::Ok, L"Zustand der Laufwerke", f.disks.size() == 1 ? L"Windows meldet keine Probleme." : L"Windows meldet bei keinem der " + N(static_cast<long long>(f.disks.size())) + L" Laufwerke Probleme.");
+
+    if (f.driverDays > 270) add(Level::Tip, L"Alter Grafiktreiber", L"Dein Grafiktreiber ist vom " + f.driverDate + L". Schau beim Hersteller der Grafikkarte nach einem neueren. Für sehr alte Karten gibt es keinen mehr.");
+    else if (f.driverDays >= 0) add(Level::Ok, L"Grafiktreiber", L"Ist vom " + f.driverDate + L".");
+
+    if (f.autostartKnown) {
+        std::wstring names;
+        for (size_t i = 0; i < f.autostart.size() && i < 12; ++i) names += (i ? L", " : L"") + f.autostart[i];
+        if (f.autostart.size() > 12) names += L" und " + N(static_cast<long long>(f.autostart.size()) - 12) + L" weitere";
+        if (f.autostart.size() >= 10) add(Level::Tip, L"Voller Autostart", N(static_cast<long long>(f.autostart.size())) + L" Programme starten mit Windows: " + names + L". Schalte aus, was du nicht sofort brauchst.", L"Autostart öffnen", L"ms-settings:startupapps");
+        else add(Level::Ok, L"Autostart", f.autostart.empty() ? L"Es startet kein zusätzliches Programm mit Windows." : N(static_cast<long long>(f.autostart.size())) + (f.autostart.size() == 1 ? L" Programm startet mit Windows: " : L" Programme starten mit Windows: ") + names + L".");
+    }
+
+    if (f.net == 1 && f.netMbit > 0 && f.netMbit <= 100) add(Level::Tip, L"Langsames Netzwerkkabel", L"Dein LAN läuft nur mit " + N(f.netMbit) + L" Mbit/s. Oft ist das Kabel alt oder beschädigt, oder der Router kann nicht mehr. Downloads werden dadurch gebremst, der Ping kaum.");
+    else if (f.net == 1 && f.netMbit > 0) add(Level::Ok, L"Netzwerk", L"LAN-Kabel mit " + N(f.netMbit) + L" Mbit/s.");
+    else if (f.net == 2) add(f.laptop ? Level::Info : Level::Tip, L"Du spielst über WLAN", L"Mit einem LAN-Kabel ist der Ping in Online-Spielen meist gleichmäßiger.");
+
+    if (f.blueScreens > 0) add(f.blueScreens > 1 ? Level::Bad : Level::Tip, L"Bluescreens", (f.blueScreens == 1 ? std::wstring(L"Windows ist in den letzten 30 Tagen einmal") : L"Windows ist in den letzten 30 Tagen " + N(f.blueScreens) + L"-mal") + L" mit einem Bluescreen abgestürzt. Häufige Ursachen sind Treiber, instabiler RAM oder Übertaktung.");
+    else if (f.hardOffs > 0) add(Level::Tip, L"PC ging unerwartet aus", (f.hardOffs == 1 ? std::wstring(L"Einmal") : N(f.hardOffs) + L"-mal") + L" in den letzten 30 Tagen. Hast du ihn nicht selbst hart ausgeschaltet, prüf Netzteil, Stromkabel und Temperaturen.");
+    if (f.gpuResets > 0) add(f.gpuResets > 1 ? Level::Bad : Level::Tip, L"Grafiktreiber abgestürzt", (f.gpuResets == 1 ? std::wstring(L"Einmal") : N(f.gpuResets) + L"-mal") + L" in den letzten 30 Tagen. Nimm Übertaktung der Grafikkarte zurück und installiere den Treiber neu.");
+    if (f.blueScreens == 0 && f.gpuResets == 0 && f.hardOffs == 0) add(Level::Ok, L"Abstürze", L"Windows hat in den letzten 30 Tagen keine Bluescreens und keine Abstürze des Grafiktreibers aufgezeichnet.");
+
     if (f.hvci) add(Level::Info, L"Speicherintegrität ist an", L"Dieser Schutz kostet in manchen Spielen ein paar Prozent, hält aber Schadsoftware aus dem Windows-Kern. Lass ihn an.");
 
     std::stable_sort(v.begin(), v.end(), [](const Item& a, const Item& b) { return a.level < b.level; });
     return v;
+}
+
+std::wstring Report(const Facts& f, const std::vector<Item>& items, const std::wstring& version)
+{
+    std::wstring head = L"PC-Check (Duncan's Control " + version + L")";
+    int mb = 0;
+    for (const Ram& r : f.ram) mb += r.sizeMb;
+    if (!f.cpu.empty()) head += L"\r\nProzessor: " + f.cpu;
+    if (!f.bestGpu.empty()) head += L"\r\nGrafikkarte: " + f.bestGpu;
+    if (mb) head += L"\r\nRAM: " + N((mb + 512) / 1024) + L" GB";
+    if (!f.windows.empty()) head += L"\r\n" + f.windows + (f.laptop ? L" (Laptop)" : L"");
+    std::wstring full, brief, okays;
+    for (const Item& i : items) {
+        const wchar_t* tag = i.level == Level::Bad ? L"BREMSE" : i.level == Level::Tip ? L"TIPP" : i.level == Level::Ok ? L"OK" : L"INFO";
+        const std::wstring line = L"\r\n" + std::wstring(tag) + L" - " + i.title + L": " + i.text;
+        full += line;
+        if (i.level == Level::Ok) okays += (okays.empty() ? L"" : L", ") + i.title;
+        else brief += line;
+    }
+    std::wstring out = head + L"\r\n" + full;
+    if (out.size() > 1900) out = head + L"\r\n" + brief + (okays.empty() ? L"" : L"\r\nOK - " + okays);      // Discord erlaubt 2000 Zeichen
+    if (out.size() > 1900) out = out.substr(0, 1890) + L" …";
+    return out;
 }
 
 Facts Read(const std::vector<std::wstring>& ignore)
@@ -327,6 +552,15 @@ Facts Read(const std::vector<std::wstring>& ignore)
     if (GetDiskFreeSpaceExW(win, &avail, &total, nullptr)) { f.freeMb = avail.QuadPart >> 20; f.diskMb = total.QuadPart >> 20; }
     f.ssd = privacy::SystemDriveIsSsd(f.ssdKnown);
     f.uptimeDays = static_cast<int>(GetTickCount64() / 86400000ull);
+    const std::wstring cpu = RegText(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"ProcessorNameString");
+    f.cpu = cpu.substr(0, cpu.find_last_not_of(L' ') + 1);
+    const std::wstring nt = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", build = RegText(HKEY_LOCAL_MACHINE, nt, L"CurrentBuildNumber");
+    if (!build.empty()) f.windows = (_wtoi(build.c_str()) >= 22000 ? L"Windows 11, Build " : L"Windows 10, Build ") + build;
+    ReadAutostart(f);
+    ReadDriver(f);
+    ReadDisks(f);
+    ReadNet(f);
+    ReadEvents(f);
     f.busy = Measure(ignore);
     return f;
 }

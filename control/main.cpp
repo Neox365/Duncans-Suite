@@ -17,7 +17,7 @@
 #include "../common/DarkMenus.h"
 
 #ifndef APP_VERSION
-#define APP_VERSION L"0.3.0"
+#define APP_VERSION L"0.4.0"
 #endif
 
 namespace {
@@ -215,7 +215,7 @@ void Show(Page p)
     g.page = p;
     if (p == P_PRIVACY && !g.privacy && g.elevated) g.privacy = privacypage::Create(GetModuleHandleW(nullptr), g.hwnd);
     if (p == P_SERVICES && !g.services) g.services = servicespage::Create(GetModuleHandleW(nullptr), g.hwnd, g.elevated, [] { RestartElevated(L"--services --wait"); });
-    if (p == P_CHECK && !g.check) g.check = checkpage::Create(GetModuleHandleW(nullptr), g.hwnd, [] { Show(P_BOOST); });
+    if (p == P_CHECK && !g.check) g.check = checkpage::Create(GetModuleHandleW(nullptr), g.hwnd, [] { Show(P_BOOST); }, APP_VERSION);
     Layout();
     for (Page q : { P_BOOST, P_PRIVACY, P_SERVICES, P_CHECK })
         if (HWND h = PageWindow(q)) ShowWindow(h, q == p ? SW_SHOW : SW_HIDE);

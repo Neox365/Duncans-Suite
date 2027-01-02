@@ -4,6 +4,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <thread>
@@ -17,14 +18,16 @@ namespace {
 constexpr COLORREF kBase = RGB(22, 23, 26), kCard = RGB(34, 36, 41), kEdge = RGB(51, 54, 61), kText = RGB(242, 243, 245), kDim = RGB(167, 171, 180),
                    kBlue = RGB(76, 194, 255), kGreen = RGB(108, 203, 143), kWarm = RGB(242, 184, 75), kHot = RGB(242, 140, 75);
 constexpr UINT WM_RESULT = WM_APP + 1;
-constexpr int H_NONE = -1, H_RUN = 1000;            // 0 ...: Knopf des Eintrags
+constexpr int H_NONE = -1, H_RUN = 1000, H_COPY = 1001;            // 0 ...: Knopf des Eintrags
 
+struct Result { std::vector<check::Item> items; std::wstring report; };
 struct Spot { RECT r; int id; };
 struct State {
     HWND hwnd = nullptr;
     UINT dpi = 96;
     HFONT fHead = nullptr, fBold = nullptr, fBody = nullptr, fSmall = nullptr, fIcon = nullptr;
-    bool running = false, done = false;
+    bool running = false, done = false, copied = false;
+    std::wstring version, report;
     void (*openBoost)() = nullptr;
     std::vector<check::Item> items;
     std::vector<Spot> spots;
@@ -128,10 +131,13 @@ void Paint(HDC dc, const RECT& cr)
     else if (g.done) {
         title = bad ? (bad == 1 ? L"1 Bremse gefunden" : std::to_wstring(bad) + L" Bremsen gefunden") : L"Keine große Bremse gefunden";
         sub = tips ? std::to_wstring(tips) + (tips == 1 ? L" Tipp dazu. " : L" Tipps dazu. ") : L"";
-        sub += L"Der Check ändert nichts, er zeigt dir nur, wo du etwas holen kannst.";
+        sub += L"Der Check selbst ändert nichts.";
     }
-    Text(dc, g.fHead, g.done && !g.running && bad ? kHot : kText, { x0 + S(16), S(34), x1 - S(200), S(62) }, title);
-    Text(dc, g.fSmall, kDim, { x0 + S(16), S(64), x1 - S(200), S(88) }, sub);
+    const bool copy = g.done && !g.running;
+    const int textEnd = x1 - S(copy ? 366 : 200);
+    Text(dc, g.fHead, g.done && !g.running && bad ? kHot : kText, { x0 + S(16), S(34), textEnd, S(62) }, title);
+    Text(dc, g.fSmall, kDim, { x0 + S(16), S(64), textEnd, S(88) }, sub);
+    if (copy) Button(dc, { x1 - S(350), S(45), x1 - S(186), S(79) }, g.copied ? L"Kopiert" : L"Bericht kopieren", H_COPY, false);
     Button(dc, { x1 - S(176), S(45), x1 - S(16), S(79) }, g.running ? L"Prüft …" : g.done ? L"Erneut prüfen" : L"Prüfen", H_RUN, true, !g.running);
 
     const int view = cr.bottom - g.top;
@@ -153,15 +159,39 @@ void Run()
     if (g.running) return;
     g.running = true;
     InvalidateRect(g.hwnd, nullptr, FALSE);
-    std::thread([h = g.hwnd] {
-        auto* v = new std::vector<check::Item>(check::Evaluate(check::Read(boostmode::LoadSettings().gameApps)));   // angehakte Spiele sind keine Bremse
+    std::thread([h = g.hwnd, version = g.version] {
+        const check::Facts f = check::Read(boostmode::LoadSettings().gameApps);         // angehakte Spiele sind keine Bremse
+        auto* v = new Result{ check::Evaluate(f), L"" };
+        v->report = check::Report(f, v->items, version);
         if (!PostMessageW(h, WM_RESULT, 0, reinterpret_cast<LPARAM>(v))) delete v;
     }).detach();
+}
+
+bool CopyReport()
+{
+    if (!OpenClipboard(g.hwnd)) return false;
+    const size_t bytes = (g.report.size() + 1) * sizeof(wchar_t);
+    bool ok = false;
+    if (HGLOBAL m = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+        if (void* p = GlobalLock(m)) {
+            memcpy(p, g.report.c_str(), bytes);
+            GlobalUnlock(m);
+            ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, m);       // danach gehoert der Speicher Windows
+        }
+        if (!ok) GlobalFree(m);
+    }
+    CloseClipboard();
+    return ok;
 }
 
 void Click(int id)
 {
     if (id == H_RUN) { Run(); return; }
+    if (id == H_COPY) {
+        if (CopyReport()) { g.copied = true; SetTimer(g.hwnd, 1, 2000, nullptr); InvalidateRect(g.hwnd, nullptr, FALSE); }
+        else MessageBoxW(g.hwnd, L"Die Zwischenablage wird gerade von einem anderen Programm benutzt. Versuch es gleich noch einmal.", L"PC-Check", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
     if (id < 0 || id >= static_cast<int>(g.items.size())) return;
     const std::wstring target = g.items[static_cast<size_t>(id)].target;
     if (target == L"zocken") { g.openBoost(); return; }
@@ -211,8 +241,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (wp && !g.done) Run();                       // beim ersten Oeffnen gleich pruefen
         return 0;
     case WM_RESULT: {
-        std::unique_ptr<std::vector<check::Item>> v(reinterpret_cast<std::vector<check::Item>*>(lp));
-        g.items = std::move(*v);
+        std::unique_ptr<Result> v(reinterpret_cast<Result*>(lp));
+        g.items = std::move(v->items);
+        g.report = std::move(v->report);
+        g.copied = false;
         g.running = false;
         g.done = true;
         g.scroll = 0;
@@ -220,6 +252,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
+    case WM_TIMER: KillTimer(hwnd, 1); g.copied = false; InvalidateRect(hwnd, nullptr, FALSE); return 0;
     case WM_MOUSEMOVE: {
         const int h = HitTest({ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) });
         if (h != g.hover) { g.hover = h; InvalidateRect(hwnd, nullptr, FALSE); }
@@ -250,7 +283,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 namespace checkpage {
 
-HWND Create(HINSTANCE inst, HWND parent, void (*openBoost)())
+HWND Create(HINSTANCE inst, HWND parent, void (*openBoost)(), const wchar_t* version)
 {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof wc;
@@ -260,6 +293,7 @@ HWND Create(HINSTANCE inst, HWND parent, void (*openBoost)())
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     RegisterClassExW(&wc);
     g.openBoost = openBoost;
+    g.version = version;
     g.dpi = GetDpiForWindow(parent);
     MakeFonts();
     g.hwnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_CHILD | WS_CLIPSIBLINGS, 0, 0, 100, 100, parent, nullptr, inst, nullptr);

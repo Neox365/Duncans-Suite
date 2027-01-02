@@ -801,6 +801,11 @@
 - Sheets: Tabelle A–Z × 1–100 mit Formelzeile und den Funktionen SUMME, MITTELWERT, MIN, MAX und ANZAHL; Öffnen und Speichern als .csv.
 
 [DuncansControl.exe]
+## 0.4.0 | 2027-01-01
+- Neu: Der PC-Check prüft auch Autostart, Alter des Grafiktreibers, Zustand der Laufwerke, Netzwerk (langsames LAN-Kabel oder WLAN) und Abstürze der letzten 30 Tage.
+- Neu: „Bericht kopieren“ legt das Ergebnis als Text in die Zwischenablage, passend für eine Discord-Nachricht. Dein Name und der PC-Name werden nicht eingetragen.
+- Behoben: Der PC-Check konnte vorschlagen, den Anti-Cheat eines Spiels zu beenden. Bekannte Anti-Cheats, Virenscanner und Windows-Prozesse schlägt er nicht mehr vor.
+
 ## 0.3.0 | 2027-01-01
 - Neu: Seite „PC-Check“. Sie prüft in etwa 3 Sekunden, was deinen PC beim Spielen bremst, und erklärt, wie du es behebst. Der Check selbst ändert nichts.
 - Geprüft werden unter anderem Hertz und Anschluss des Monitors, RAM-Takt, Energiesparplan, freier Speicherplatz und Programme, die nebenbei viel Prozessor brauchen.

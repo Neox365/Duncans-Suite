@@ -9,7 +9,7 @@ set(VAULT_VER "0.7.1")
 set(OFFICE_VER "0.10.0")
 set(QUICKCONVERT_VER "0.5.1")
 set(BOOST_VER "0.14.0")
-set(CONTROL_VER "0.3.0")
+set(CONTROL_VER "0.4.0")
 set(EQUALIZER_VER "0.32.1")
 
 set(CMAKE_CXX_STANDARD 17)
@@ -300,7 +300,7 @@ else()
     target_compile_options(DuncansControl PRIVATE -Os -ffunction-sections -fdata-sections)
     target_link_options(DuncansControl PRIVATE -municode -mwindows -static -s -Wl,--gc-sections)
 endif()
-target_link_libraries(DuncansControl PRIVATE user32 gdi32 shell32 ole32 dwmapi gdiplus advapi32 oleaut32 taskschd iphlpapi ws2_32 powrprof psapi pdh d3d11 dxgi mfplat mfreadwrite mfuuid mmdevapi)
+target_link_libraries(DuncansControl PRIVATE wevtapi wbemuuid user32 gdi32 shell32 ole32 dwmapi gdiplus advapi32 oleaut32 taskschd iphlpapi ws2_32 powrprof psapi pdh d3d11 dxgi mfplat mfreadwrite mfuuid mmdevapi)
 
 # ---- Duncan's Equalizer: Klang-Regler fuer den ganzen PC, bedient Equalizer APO (Win32 + GDI, keine Administratorrechte; Logik in equalizer/EqLogic) ----
 add_executable(DuncansEqualizer WIN32
